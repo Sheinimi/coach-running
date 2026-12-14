@@ -1,6 +1,7 @@
 import * as src from './intervals.js';
 import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODES, PROGRESSION } from './plan.js';
 import { STEPS, renderWizard, otherRow } from './wizard.js';
+import { sessionFeedback, FEELINGS } from './feedback.js';
 import { EXERCISES, ROUTINES } from './exercises.js';
 import { fmtPace, fmtTime, predictTime } from './vdot.js';
 import { planToIcs, downloadIcs } from './ics.js';
@@ -18,6 +19,8 @@ const DEFAULT_PROFILE = {
 let profile = { ...DEFAULT_PROFILE, ...load('profile', {}) };
 let checkins = load('checkins', {});
 let done = load('done', {});
+let feelings = load('feelings', {});
+let planSnap = load('planSnap', {}); // séance prévue, figée le jour même, pour juger après coup
 let tab = location.hash.slice(1) || 'today';
 let plan, metrics, acts;
 let wiz = null; // { step, draft } pendant le questionnaire
@@ -35,7 +38,45 @@ function toast(msg, isError = false) {
 function recompute() {
   acts = src.getCachedActivities();
   metrics = analyze(acts.items);
-  plan = buildPlan(profile, metrics, checkins);
+  plan = buildPlan({ ...profile, _feelings: feelings }, metrics, checkins);
+  // Fige la séance prévue des jours écoulés de la semaine (tant qu'aucune course n'a été faite ce jour-là).
+  const today = ymd(new Date());
+  let changed = false;
+  for (const d of plan.weeks[0].days) {
+    if (d.ymd > today) break;
+    if (runsOn(d.ymd).length && planSnap[d.ymd]) continue;
+    if (d.ymd < today && planSnap[d.ymd]) continue;
+    const { type, title, km, pace, work } = d.session;
+    const snap = { type, title, km, pace, work };
+    if (JSON.stringify(planSnap[d.ymd]) !== JSON.stringify(snap)) { planSnap[d.ymd] = snap; changed = true; }
+  }
+  if (changed) {
+    const limit = ymd(new Date(Date.now() - 60 * 864e5));
+    for (const k of Object.keys(planSnap)) if (k < limit) delete planSnap[k];
+    save('planSnap', planSnap);
+  }
+}
+
+function feedbackFor(date, fallback) {
+  const runs = runsOn(date);
+  if (!runs.length) return null;
+  const main = runs.reduce((a, b) => (b.distance > a.distance ? b : a));
+  const detail = src.getDetails()[main.id] || null;
+  return sessionFeedback(planSnap[date] || fallback, runs, detail, plan.paces, profile, feelings[date] || null);
+}
+
+function feedbackCard(date, fallback, title = 'Retour sur ta séance') {
+  const fb = feedbackFor(date, fallback);
+  if (!fb) return '';
+  const lvl = fb.score >= 8 ? 'good' : fb.score >= 5 ? 'mid' : 'low';
+  return `<section class="card feedback">
+    <div class="row between"><h3>${title}</h3><span class="score ${lvl}">${fb.score}/10</span></div>
+    <p><b>${h(fb.verdict)}</b></p>
+    <ul class="fb">${fb.good.map((x) => `<li class="ok">✔ ${h(x)}</li>`).join('')}${fb.warn.map((x) => `<li class="ko">⚠️ ${h(x)}</li>`).join('')}</ul>
+    ${fb.advice.length ? `<div class="advice">${fb.advice.map((x) => `<p>💡 ${h(x)}</p>`).join('')}</div>` : ''}
+    <p class="small muted">Ton ressenti :</p>
+    <div class="feel">${Object.entries(FEELINGS).map(([n, l]) => `<button class="ghost small ${feelings[date] === Number(n) ? 'on' : ''}" data-feel="${date}|${n}">${l}</button>`).join('')}</div>
+  </section>`;
 }
 
 const runsOn = (date) => metrics.runs.filter((r) => ymd(r.date) === date);
@@ -65,7 +106,7 @@ function sessionCard(day, big = false) {
       ${big ? `<p>${h(s.desc)}</p>` : ''}
       ${day.others?.length ? `<div class="others">${day.others.map((o) => `<span class="other ${o.intensity}">${h(o.sport)} · ${INT_TXT[o.intensity] || ''}</span>`).join('')}</div>` : ''}
       ${othersDoneOn(day.ymd).length ? `<div class="strava-done">✔ ${othersDoneOn(day.ymd).map((a) => `${h(sportLabel(a.type))} ${Math.round((a.moving_time || 0) / 60)} min`).join(', ')}</div>` : ''}
-      ${runs.length ? `<div class="strava-done">✔ Fait : ${doneKm.toFixed(1)} km · ${runs.map((r) => `${h(r.name)} (${fmtPace(r.moving_time / (r.distance / 1000))}/km)`).join(', ')}</div>` : ''}
+      ${runs.length ? `<div class="strava-done">${(() => { const fb = feedbackFor(day.ymd, s); return fb ? `<span class="score small ${fb.score >= 8 ? 'good' : fb.score >= 5 ? 'mid' : 'low'}">${fb.score}/10</span> ` : ''; })()}✔ Fait : ${doneKm.toFixed(1)} km · ${runs.map((r) => `${h(r.name)} (${fmtPace(r.moving_time / (r.distance / 1000))}/km)`).join(', ')}</div>` : ''}
     </div>`;
 }
 
@@ -139,6 +180,7 @@ function renderToday() {
       ${day.session.pace ? `<p class="small muted">Allure cible : <b>${fmtPace(day.session.pace)}/km</b></p>` : ''}
       ${weekModeSelect(week)}
     </section>
+    ${runsOn(today).length ? feedbackCard(today, day.session) : lastFeedback(today)}
     <section class="card">
       <h3>Renfo & mobilité du jour</h3>
       ${day.routines.length ? day.routines.map((r) => routineBlock(day, r)).join('') : '<p class="muted">Rien de prévu aujourd\'hui.</p>'}
@@ -146,6 +188,11 @@ function renderToday() {
     ${checkinCard(today)}
     ${tomorrow ? `<section class="card"><h3>Demain</h3>${sessionCard(tomorrow)}<p class="small muted">${tomorrow.routines.map((r) => ROUTINES[r].icon + ' ' + ROUTINES[r].name).join(' · ')}</p></section>` : ''}
   `;
+}
+
+function lastFeedback(today) {
+  const y = ymd(new Date(Date.now() - 864e5));
+  return runsOn(y).length ? feedbackCard(y, allDays().find((d) => d.ymd === y)?.session, 'Ta séance d\'hier') : '';
 }
 
 function renderWeek() {
@@ -164,7 +211,7 @@ function renderWeek() {
         <div class="dayrow ${d.ymd === today ? 'today' : ''} ${d.ymd < today ? 'past' : ''}">
           <div class="dname">${DAY_NAMES[(d.date.getDay() + 6) % 7].slice(0, 3)} ${d.date.getDate()}</div>
           <div class="dbody">
-            <details><summary>${sessionCard(d)}</summary><p class="small">${h(d.session.desc)}</p></details>
+            <details><summary>${sessionCard(d)}</summary><p class="small">${h(d.session.desc)}</p>${d.ymd <= today ? feedbackCard(d.ymd, d.session) : ''}</details>
             <div class="small muted">${d.routines.map((r) => `${ROUTINES[r].icon} ${ROUTINES[r].name}`).join(' · ')}</div>
           </div>
         </div>`).join('')}
@@ -304,6 +351,16 @@ document.addEventListener('click', async (e) => {
     ROUTINES[rid].ex.forEach((x) => (st[x] = !all));
     save('done', done); render(); return;
   }
+  if (t.dataset.feel) {
+    const [date, n] = t.dataset.feel.split('|');
+    feelings[date] = feelings[date] === Number(n) ? undefined : Number(n);
+    if (!feelings[date]) delete feelings[date];
+    save('feelings', feelings);
+    const open = [...document.querySelectorAll('details[open]')].map((d) => d.querySelector('summary')?.textContent);
+    render();
+    document.querySelectorAll('details').forEach((d) => { if (open.includes(d.querySelector('summary')?.textContent)) d.open = true; });
+    return;
+  }
   if (t.classList.contains('o-del')) { t.closest('.other-row').remove(); return; }
   switch (t.id) {
     case 'openWizard': wiz = { step: 0, draft: structuredClone(profile) }; render(); window.scrollTo(0, 0); return;
@@ -394,6 +451,7 @@ async function doSync(manual = false) {
   try {
     $('#syncing').hidden = false;
     const v = await src.sync();
+    await src.syncDetails(v.items, isRun);
     if (manual) toast(`${v.items.filter(isRun).length} courses récupérées.`);
     render();
   } catch (err) {

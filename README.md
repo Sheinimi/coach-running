@@ -18,6 +18,10 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
 - **Ressenti quotidien** (douleur genou externe, sciatique, fatigue) : douleur ≥ 3/10 → moins d'intensité ;
   ≥ 5/10 → mode protection.
 - **Renfo et mobilité** : hanches/essuie-glace, routine dos/sciatique quotidienne, étirements, exercices cochables.
+- **Retour après séance** : après la synchro, une note sur 10 compare ta séance au plan (distance, allure,
+  fréquence cardiaque, nombre et régularité des fractions), avec 1 à 3 conseils. Tu indiques ton ressenti
+  (facile → trop dur) ; deux séances « trop dur » en 10 jours font baisser l'intensité.
+  Astuce : appuie sur « Tour » à chaque fraction pour une analyse précise des fractionnés.
 - **Rappels** : export `.ics` vers ton agenda + notifications quand l'appli est ouverte.
 - **« Pourquoi ce plan ? »** (onglet Stats) explique d'où viennent le volume de départ, le plafond et les allures.
 

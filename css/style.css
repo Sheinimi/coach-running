@@ -169,3 +169,18 @@ nav button.active { color: var(--accent); }
 .other.dur { border-color: var(--q); color: var(--q); }
 .weekmode { font-size: .82rem; color: var(--muted); margin: 10px 0 4px; }
 .weekmode select { padding: 6px 8px; font-size: .9rem; }
+
+/* Retour après séance */
+.score { font-weight: 800; font-variant-numeric: tabular-nums; padding: 2px 10px; border-radius: 99px; font-size: 1rem; }
+.score.small { font-size: .78rem; padding: 1px 7px; }
+.score.good { background: var(--e-soft); color: var(--e); }
+.score.mid { background: var(--warn-soft); color: var(--warn); }
+.score.low { background: var(--danger-soft); color: var(--danger); }
+.feedback p { margin: 6px 0; }
+.fb { list-style: none; padding: 0; margin: 8px 0; font-size: .9rem; }
+.fb li { padding: 3px 0; }
+.advice { background: var(--bg); border-radius: 10px; padding: 4px 10px; font-size: .9rem; }
+.feel { display: flex; flex-wrap: wrap; gap: 6px; }
+.feel button { margin: 0; }
+.feel button.on { background: var(--accent); color: #fff; }
+.dbody .feedback { border: 0; padding: 8px 0 0; margin: 0; }

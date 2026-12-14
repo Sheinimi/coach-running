@@ -65,4 +65,42 @@ export async function sync() {
   return v;
 }
 
+const LS_DET = 'activity_details';
+export const getDetails = () => load(LS_DET, {});
+
+/** Détail d'une activité : fractions (tours Garmin ou détection intervals.icu) et seuils cardiaques. */
+export async function fetchDetail(id) {
+  const a = await get(`/activity/${encodeURIComponent(id)}?intervals=true`);
+  const ivs = (a.icu_intervals || []).map((x) => ({
+    type: x.type || '',
+    time: x.moving_time || x.elapsed_time || 0,
+    dist: x.distance || 0,
+    speed: x.average_speed || (x.distance && x.moving_time ? x.distance / x.moving_time : 0),
+    hr: x.average_heartrate || null,
+    elev: x.total_elevation_gain || 0,
+  }));
+  return {
+    intervals: ivs,
+    lthr: a.lthr || a.icu_lthr || null,
+    maxHrAthlete: a.athlete_max_hr || null,
+    avgHr: a.average_heartrate || null,
+    elev: a.total_elevation_gain || 0,
+  };
+}
+
+/** Récupère le détail des courses récentes qui n'en ont pas encore (10 max par synchro). */
+export async function syncDetails(items, isRun) {
+  const det = getDetails();
+  const since = Date.now() - 21 * 86400e3;
+  const todo = items.filter((a) => isRun(a) && !det[a.id] && new Date(a.start_date_local.replace('Z', '')) > since).slice(0, 10);
+  for (const a of todo) {
+    try { det[a.id] = await fetchDetail(a.id); } catch { /* on réessaiera à la prochaine synchro */ }
+  }
+  // On ne garde que les 60 derniers jours
+  const keep = new Set(items.map((a) => String(a.id)));
+  for (const k of Object.keys(det)) if (!keep.has(k)) delete det[k];
+  save(LS_DET, det);
+  return det;
+}
+
 export { demoActivities } from './demo.js';

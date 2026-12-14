@@ -160,6 +160,12 @@ export function assessStatus(profile, metrics, checkins, today) {
     if (level === 'ok') level = 'prudence';
     reasons.push(`Fatigue élevée (${maxFatigue}/5) : allègement de la semaine.`);
   }
+  const feel = profile._feelings || {};
+  const hardFeel = Object.entries(feel).filter(([d, v]) => v >= 4 && new Date(d + 'T00:00') > addDays(today, -10)).length;
+  if (hardFeel >= 2) {
+    if (level === 'ok') level = 'prudence';
+    reasons.push(`${hardFeel} séances ressenties « trop dur » ces 10 derniers jours : l'intensité baisse un peu.`);
+  }
   const useLoad = metrics.loadChronic > 20;
   const ratio = useLoad ? metrics.loadAcwr : metrics.chronic > 5 ? metrics.acwr : null;
   const what = useLoad ? 'Charge totale (tous sports)' : 'Volume de course';
@@ -228,24 +234,24 @@ function qualitySession(phase, goalKey, n, weekIdx, P, racePace, profile, lvl) {
   const raceLabel = GOALS[goalKey]?.label;
   if (phase === 'affûtage') {
     const r = L(3, 4, 5);
-    return { title: 'Rappel d\'allure', km: kmOf(r, r * 90), pace: racePace, desc: `${wu}, puis ${r} × 1 km à allure objectif (${fmtPace(racePace)}/km), récup 1'30 en trottinant, ${cd}. On garde le rythme sans se fatiguer.` };
+    return { title: 'Rappel d\'allure', km: kmOf(r, r * 90), pace: racePace, work: { kind: 'pace', reps: r, dist: 1000, pace: racePace }, desc: `${wu}, puis ${r} × 1 km à allure objectif (${fmtPace(racePace)}/km), récup 1'30 en trottinant, ${cd}. On garde le rythme sans se fatiguer.` };
   }
   if (phase === 'foncier') {
     if ((weekIdx + n) % 2 === 0) {
       const r = L(6, 8, 10);
-      return { title: 'Fartlek', km: kmOf(r * (60 / P.T), r * 90), pace: P.T, desc: `${wu}, puis ${r} × (1' vite ~${fmtPace(P.T)}/km / 1'30 lent), ${cd}.${itbNote}` };
+      return { title: 'Fartlek', km: kmOf(r * (60 / P.T), r * 90), pace: P.T, work: { kind: 'effort', reps: r, dur: 60, pace: P.T }, desc: `${wu}, puis ${r} × (1' vite ~${fmtPace(P.T)}/km / 1'30 lent), ${cd}.${itbNote}` };
     }
     const r = L(6, 8, 10);
-    return { title: 'Côtes courtes', km: kmOf(r * (30 / P.I), r * 60), pace: P.I, desc: `${wu}, puis ${r} × 30" en côte (pente modérée) en montée dynamique, retour en marchant/trottinant, ${cd}.${profile.itb ? ' Redescends très tranquillement : la descente irrite la bandelette.' : ''}` };
+    return { title: 'Côtes courtes', km: kmOf(r * (30 / P.I), r * 60), pace: P.I, work: { kind: 'hill', reps: r, dur: 30 }, desc: `${wu}, puis ${r} × 30" en côte (pente modérée) en montée dynamique, retour en marchant/trottinant, ${cd}.${profile.itb ? ' Redescends très tranquillement : la descente irrite la bandelette.' : ''}` };
   }
   const reps = Math.min(L(2, 3, 4), 2 + Math.floor(weekIdx / 3));
   const len = L(8, 10, 10);
-  const seuil = { title: 'Seuil', km: kmOf((reps * len * 60) / P.T, reps * 120), pace: P.T, desc: `${wu}, puis ${reps} × ${len}' à allure seuil (${fmtPace(P.T)}/km), récup 2' trot, ${cd}. Effort « confortablement difficile ».${itbNote}` };
+  const seuil = { title: 'Seuil', km: kmOf((reps * len * 60) / P.T, reps * 120), pace: P.T, work: { kind: 'pace', reps, dur: len * 60, pace: P.T }, desc: `${wu}, puis ${reps} × ${len}' à allure seuil (${fmtPace(P.T)}/km), récup 2' trot, ${cd}. Effort « confortablement difficile ».${itbNote}` };
   const vl = L([4, 800], [5, 1000], [6, 1000]);
   const vc = L(8, 10, 12);
   const vma = weekIdx % 2 === 0
-    ? { title: 'VMA longue', km: kmOf((vl[0] * vl[1]) / 1000, vl[0] * 150), pace: P.I, desc: `${wu}, puis ${vl[0]} × ${vl[1]} m à ${fmtPace(P.I)}/km, récup 2'30 trot, ${cd}.${itbNote}` }
-    : { title: 'VMA courte', km: kmOf(vc * 0.4, vc * 90), pace: P.R, desc: `${wu}, puis ${vc} × 400 m à ${fmtPace(P.R)}/km, récup 1'30 trot, ${cd}.${itbNote}` };
+    ? { title: 'VMA longue', km: kmOf((vl[0] * vl[1]) / 1000, vl[0] * 150), pace: P.I, work: { kind: 'pace', reps: vl[0], dist: vl[1], pace: P.I }, desc: `${wu}, puis ${vl[0]} × ${vl[1]} m à ${fmtPace(P.I)}/km, récup 2'30 trot, ${cd}.${itbNote}` }
+    : { title: 'VMA courte', km: kmOf(vc * 0.4, vc * 90), pace: P.R, work: { kind: 'pace', reps: vc, dist: 400, pace: P.R }, desc: `${wu}, puis ${vc} × 400 m à ${fmtPace(P.R)}/km, récup 1'30 trot, ${cd}.${itbNote}` };
   if (phase === 'développement') return n === 0 ? seuil : vma;
   const specs = {
     '5k': [L(4, 5, 6), 1, 120, 'allure 5 km'],
@@ -255,7 +261,7 @@ function qualitySession(phase, goalKey, n, weekIdx, P, racePace, profile, lvl) {
   }[goalKey];
   if (n === 0 && specs) {
     const [r, d, rec, lbl] = specs;
-    return { title: `Allure ${GOALS[goalKey].label}`, km: kmOf(r * d, r * rec), pace: racePace, desc: `${wu}, puis ${r} × ${d} km à ${lbl} (${fmtPace(racePace)}/km), récup ${rec / 60}' trot, ${cd}. Objectif ${raceLabel}.${itbNote}` };
+    return { title: `Allure ${GOALS[goalKey].label}`, km: kmOf(r * d, r * rec), pace: racePace, work: { kind: 'pace', reps: r, dist: d * 1000, pace: racePace }, desc: `${wu}, puis ${r} × ${d} km à ${lbl} (${fmtPace(racePace)}/km), récup ${rec / 60}' trot, ${cd}. Objectif ${raceLabel}.${itbNote}` };
   }
   return ['5k', '10k'].includes(goalKey) ? vma : seuil;
 }
