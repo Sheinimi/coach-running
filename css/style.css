@@ -194,3 +194,7 @@ nav button.active { color: var(--accent); }
 .st div { margin-top: 2px; }
 .st-head { display: flex; justify-content: space-between; gap: 8px; }
 .st-head span { font-weight: 600; text-align: right; }
+.when { font-size: .82rem; color: var(--muted); margin: 0 12px 6px; }
+.card > .when { margin: 0 0 6px; }
+.exo.avoided summary b { text-decoration: line-through; color: var(--muted); }
+.ko { color: var(--danger); }

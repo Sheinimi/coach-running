@@ -439,13 +439,16 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
     });
     const rest2 = light.filter((x) => !notBeforeHard.includes(x));
     const spread = (pref, rest, n) => {
-      const pool = (pref.length >= n ? pref : [...pref, ...rest.slice(0, n - pref.length)]).sort((a, b) => a.date - b.date);
+      // Jamais de renfo la veille d'une séance dure : s'il n'y a pas de créneau, on en fait moins.
+      const pool = [...pref].sort((a, b) => a.date - b.date);
       if (pool.length <= n) return pool;
       return Array.from({ length: n }, (_, k) => pool[Math.round((k * (pool.length - 1)) / Math.max(1, n - 1))]);
     };
     const renfoN = raceDay !== null || mode === 'chargee' ? 1 : weekStatus.level === 'protection' ? 4 : hasMuscu ? 2 : 3;
     if (profile.itb) spread(notBeforeHard, rest2, renfoN).forEach((x) => x.routines.push('itb'));
     if (profile.sciatique) out.forEach((x) => x.routines.unshift('sciatique')); // quotidien, court
+    // Activation légère des hanches avant les séances exigeantes (pas de vrai renfo avant de courir).
+    if (profile.itb) out.filter((x) => ['quality', 'long', 'race'].includes(x.session.type)).forEach((x) => x.routines.unshift('activation'));
     if (!hasMuscu) {
       const coreN = profile.itb || raceDay !== null || mode !== 'normale' ? 1 : 2;
       spread(notBeforeHard.filter((x) => !x.routines.includes('itb')), rest2.filter((x) => !x.routines.includes('itb')), coreN).forEach((x) => x.routines.push('core'));

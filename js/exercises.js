@@ -132,6 +132,26 @@ export const EXERCISES = {
     tip: 'Pied « actif » : arche du pied remontée.',
   },
 
+  // --- Activation avant séance (dose légère) ---
+  act_pont: {
+    name: 'Pont fessier (activation)',
+    dose: '2 × 10',
+    how: 'Sur le dos, pieds au sol, monte le bassin en serrant les fessiers, 2 s en haut.',
+    tip: 'Léger : on réveille les fessiers, on ne les fatigue pas.',
+  },
+  act_clamshell: {
+    name: 'Clamshell (activation)',
+    dose: '1 × 15 par côté',
+    how: 'Comme dans la routine hanches, sans élastique ou avec un élastique léger.',
+    tip: 'Tu dois sentir le côté de la fesse chauffer, sans brûlure.',
+  },
+  act_monster: {
+    name: 'Pas latéraux élastique (activation)',
+    dose: '1 × 10 pas dans chaque sens',
+    how: 'Demi-flexion, élastique aux chevilles ou au-dessus des genoux, pas chassés lents.',
+    tip: 'Genoux dans l\'axe des pieds.',
+  },
+
   // --- Étirements / mobilité après course ---
   etirement_mollets: {
     name: 'Étirement des mollets',
@@ -155,7 +175,9 @@ export const EXERCISES = {
     name: 'Étirement des ischio-jambiers (doux)',
     dose: '30 s par côté',
     how: 'Talon posé sur une marche basse, jambe tendue, penche-toi en avant dos droit en basculant le bassin.',
-    tip: 'Si sciatique : ne baisse pas la tête et garde la pointe de pied relâchée pour ne pas tendre le nerf.',
+    tip: 'Garde le dos droit : c\'est le bassin qui bascule, pas le dos qui s\'enroule.',
+    avoid: ['sciatique'],
+    avoidWhy: 'Un étirement maintenu des ischio-jambiers met aussi le nerf sciatique en tension : il est retiré de tes routines. Les glissements neuraux de la routine dos le remplacent.',
   },
   etirement_tfl: {
     name: 'Étirement fessier / TFL debout',
@@ -172,28 +194,51 @@ export const EXERCISES = {
 };
 
 export const ROUTINES = {
+  activation: {
+    name: 'Activation hanches',
+    duration: '5 min',
+    icon: '⚡',
+    when: 'Juste avant l\'échauffement de ta séance.',
+    ex: ['act_pont', 'act_clamshell', 'act_monster'],
+  },
   post_run: {
     name: 'Étirements après la course',
     duration: '8 min',
     icon: '🧘',
+    when: 'Juste après la course. Après une séance dure ou une sortie longue : étirements courts (20-30 s) et doux, sans forcer.',
     ex: ['etirement_mollets', 'etirement_quadri', 'etirement_flechisseurs', 'etirement_ischios', 'etirement_tfl'],
   },
   itb: {
     name: 'Renfo hanches (essuie-glace)',
     duration: '20 min',
     icon: '🦵',
+    when: 'Après ton footing ou plus tard dans la journée, jamais juste avant une séance. Un jour de repos, quand tu veux.',
     ex: ['clamshell', 'abduction_couche', 'planche_laterale_abd', 'pont_unilateral', 'monster_walk', 'hip_hike', 'step_down', 'rouleau_fessiers'],
   },
   sciatique: {
     name: 'Routine dos / sciatique',
     duration: '12 min',
     icon: '🌿',
+    when: 'Quand tu veux, sauf dans l\'heure qui suit le réveil (les disques sont alors plus gonflés et plus sensibles).',
     ex: ['glissement_sciatique', 'chat_vache', 'curl_up_mcgill', 'bird_dog', 'planche_laterale_mcgill', 'piriforme'],
   },
   core: {
     name: 'Renfo coureur',
     duration: '20 min',
     icon: '💪',
+    when: 'Après ton footing ou plus tard dans la journée, jamais juste avant une séance. Un jour de repos, quand tu veux.',
     ex: ['mollets_excentriques', 'fentes_marchees', 'squat_bulgare', 'planche', 'dead_bug', 'equilibre'],
   },
 };
+
+/** Exercices d'une routine, sans ceux déconseillés pour les fragilités du profil. */
+export function routineEx(rid, profile = {}) {
+  return ROUTINES[rid].ex.filter((e) => !(EXERCISES[e].avoid || []).some((k) => profile[k]));
+}
+
+export const SCIATIQUE_AVOID = [
+  'Les étirements maintenus des ischio-jambiers (toucher ses pieds jambes tendues, jambe tendue sur une marche) : ils tirent sur le nerf.',
+  'Les positions assises jambe tendue et dos enroulé tenues longtemps.',
+  'Les flexions du dos répétées ou chargées : crunchs, sit-ups, soulevé de terre lourd, surtout le matin.',
+  'Tout exercice qui fait descendre la douleur plus bas dans la jambe : stop immédiat. Une douleur qui remonte vers le bas du dos est au contraire plutôt bon signe.',
+];

@@ -3,7 +3,7 @@ import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODE
 import { STEPS, renderWizard, otherRow } from './wizard.js';
 import { sessionFeedback, FEELINGS } from './feedback.js';
 import { sessionDetail } from './details.js';
-import { EXERCISES, ROUTINES } from './exercises.js';
+import { EXERCISES, ROUTINES, routineEx, SCIATIQUE_AVOID } from './exercises.js';
 import { fmtPace, fmtTime, predictTime } from './vdot.js';
 import { planToIcs, downloadIcs } from './ics.js';
 
@@ -133,17 +133,19 @@ function detailBlock(s) {
 
 function routineBlock(day, rid) {
   const r = ROUTINES[rid];
+  const exs = routineEx(rid, profile);
   const state = done[day.ymd]?.[rid] || {};
-  const n = r.ex.filter((e) => state[e]).length;
-  const complete = n === r.ex.length;
+  const n = exs.filter((e) => state[e]).length;
+  const complete = n === exs.length;
   return `
     <details class="routine ${complete ? 'complete' : ''}">
       <summary>
         <span>${r.icon} ${h(r.name)} <small>${r.duration}</small></span>
-        <span class="progress">${n}/${r.ex.length}</span>
+        <span class="progress">${n}/${exs.length}</span>
       </summary>
+      <p class="when">🕒 ${h(r.when)}</p>
       <ul class="exlist">
-        ${r.ex.map((e) => {
+        ${exs.map((e) => {
           const x = EXERCISES[e];
           return `<li>
             <label class="check">
@@ -250,11 +252,21 @@ function renderExercises() {
   const extra = Object.keys(EXERCISES).filter((e) => !used.has(e));
   const list = (ids) => ids.map((e) => {
     const x = EXERCISES[e];
-    return `<details class="exo"><summary><b>${h(x.name)}</b> <em>${h(x.dose)}</em>${x.caution ? ' ⚠️' : ''}</summary><p>${h(x.how)}</p><p class="tip">💡 ${h(x.tip)}</p></details>`;
+    const avoided = (x.avoid || []).some((k) => profile[k]);
+    return `<details class="exo ${avoided ? 'avoided' : ''}"><summary><b>${h(x.name)}</b> <em>${h(x.dose)}</em>${avoided ? ' ⛔' : x.caution ? ' ⚠️' : ''}</summary>
+      ${avoided ? `<p class="ko">⛔ ${h(x.avoidWhy)}</p>` : ''}<p>${h(x.how)}</p><p class="tip">💡 ${h(x.tip)}</p></details>`;
   }).join('');
   return `
     <div class="banner info small">Exercices de prévention classiques, à faire sans douleur. ⚠️ = à adapter selon tes symptômes. En cas de douleur qui descend dans la jambe, d'engourdissement ou de faiblesse, fais valider le programme par un kiné.</div>
-    ${Object.entries(ROUTINES).map(([id, r]) => `<section class="card"><h3>${r.icon} ${h(r.name)} <small class="muted">${r.duration}</small></h3>${list(r.ex)}</section>`).join('')}
+    ${profile.sciatique ? `<section class="card"><h3>⛔ À éviter avec une sciatique</h3><ul class="small">${SCIATIQUE_AVOID.map((x) => `<li>${h(x)}</li>`).join('')}</ul></section>` : ''}
+    <section class="card"><h3>🕒 Renfo avant ou après la course ?</h3>
+      <ul class="small">
+        <li><b>Avant une séance</b> : seulement 5 min d'activation légère (⚡). Un vrai renfo avant de courir fatigue les fessiers, qui stabilisent le genou, et augmente le risque pour l'essuie-glace.</li>
+        <li><b>Après un footing</b> : idéal pour le renfo hanches ou coureur, tout de suite ou plus tard dans la journée.</li>
+        <li><b>Après une séance dure ou une sortie longue</b> : juste des étirements doux. Le plan ne met pas de renfo ces jours-là.</li>
+        <li><b>La veille d'une séance dure</b> : pas de renfo lourd, le plan l'évite.</li>
+      </ul></section>
+    ${Object.entries(ROUTINES).map(([id, r]) => `<section class="card"><h3>${r.icon} ${h(r.name)} <small class="muted">${r.duration}</small></h3><p class="when">🕒 ${h(r.when)}</p>${list(r.ex)}</section>`).join('')}
     ${extra.length ? `<section class="card"><h3>Optionnel</h3>${list(extra)}</section>` : ''}`;
 }
 
@@ -368,8 +380,9 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.all) {
     const [day, rid] = t.dataset.all.split('|');
     const st = (done[day] ||= {})[rid] ||= {};
-    const all = ROUTINES[rid].ex.every((x) => st[x]);
-    ROUTINES[rid].ex.forEach((x) => (st[x] = !all));
+    const exs = routineEx(rid, profile);
+    const all = exs.every((x) => st[x]);
+    exs.forEach((x) => (st[x] = !all));
     save('done', done); render(); return;
   }
   if (t.dataset.feel) {
@@ -492,7 +505,7 @@ async function checkReminder() {
   if (load('lastNotified') === today) return;
   const day = allDays().find((d) => d.ymd === today);
   if (!day) return;
-  const pending = day.routines.filter((r) => !ROUTINES[r].ex.every((x) => done[today]?.[r]?.[x]));
+  const pending = day.routines.filter((r) => !routineEx(r, profile).every((x) => done[today]?.[r]?.[x]));
   const ranToday = runsOn(today).length > 0;
   if (day.session.type === 'rest' && !pending.length) return;
   const parts = [];
