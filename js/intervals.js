@@ -50,7 +50,7 @@ const slim = (a) => ({
   start_date_local: a.start_date_local, distance: a.distance || 0,
   moving_time: a.moving_time || a.elapsed_time || 0, elapsed_time: a.elapsed_time,
   total_elevation_gain: a.total_elevation_gain, average_heartrate: a.average_heartrate,
-  average_speed: a.average_speed,
+  average_speed: a.average_speed, load: a.icu_training_load ?? null,
 });
 
 /** Récupère les activités des 120 derniers jours. */
@@ -59,7 +59,7 @@ export async function sync() {
   newest.setDate(newest.getDate() + 1);
   const oldest = new Date(Date.now() - 120 * 86400e3);
   const list = await get(`/athlete/0/activities?oldest=${day(oldest)}&newest=${day(newest)}`);
-  const items = list.filter((a) => a.start_date_local && a.distance != null).map(slim);
+  const items = list.filter((a) => a.start_date_local && a.type && (a.moving_time || a.elapsed_time)).map(slim);
   const v = { items, syncedAt: Date.now(), demo: false };
   setCachedActivities(v);
   return v;

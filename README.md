@@ -4,17 +4,22 @@ Appli web mobile (PWA) qui construit un plan de course à pied adapté aux donn�
 avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et rappels.
 
 ## Ce que fait l'appli
-- **Analyse de tes courses** (120 derniers jours) : volume/semaine, sortie la plus longue, charge 7 j vs moyenne 28 j,
-  estimation de la forme (VDOT de Daniels), puis tes allures d'entraînement et des temps estimés.
-- **Plan adaptatif** jusqu'à ta course (5 km → marathon) : foncier → développement → spécifique → affûtage,
-  +7 %/semaine maximum, une semaine d'allègement toutes les 4, sortie longue +2 km/semaine maximum.
-- **Auto-ajustement** chaque jour selon ton ressenti (douleur genou externe, sciatique, fatigue) et ta charge :
-  douleur ≥ 3/10 → moins d'intensité ; ≥ 5/10 → mode protection (volume −40 %, pas de fractionné, plus de renfo).
-- **Renfo et mobilité** placés dans la semaine : hanches/essuie-glace 3×/sem (jamais la veille d'une séance dure),
-  routine dos/sciatique courte chaque jour, étirements après chaque sortie, renfo coureur. Exercices cochables
-  avec explications.
-- **Rappels** : export `.ics` vers Google Agenda / Apple Calendrier (un rappel par jour à l'heure choisie),
-  plus des notifications quand l'appli est ouverte.
+- **Questionnaire** (Réglages → « Refaire le questionnaire ») : objectif et date, volume habituel, plus grosse
+  semaine jamais faite, plus longue sortie récente, vrais records, jours de course, nombre de séances dures max,
+  autres sports (jours + intensité), priorité (course / équilibre / autres sports), fragilités, rythme de progression.
+- **Volume maîtrisé** : départ = ton volume déclaré, progression de 5 à 10 %/semaine selon ton choix, une semaine
+  allégée toutes les 4, et un plafond fixé à +20 % au-dessus de ta plus grosse semaine (et +15 km max par rapport au départ).
+  S'il y a trop de jours pour le volume visé, des footings sont retirés plutôt que d'ajouter des km.
+- **Allures** calculées d'après tes vrais records (méthode de Jack Daniels) ; à défaut, d'après tes entraînements.
+- **Autres sports** : pas de fractionné le jour d'une séance intense ni le lendemain, footing de récupération ces
+  jours-là, charge totale (tous sports, via intervals.icu) surveillée, renfo coureur remplacé par ta muscu si tu en fais.
+- **Semaine chargée** : pour chaque semaine, choisis « Allégée » (−25 %) ou « Très chargée » (−50 %, que de
+  l'endurance) ; le plan se recalcule sans rattrapage.
+- **Ressenti quotidien** (douleur genou externe, sciatique, fatigue) : douleur ≥ 3/10 → moins d'intensité ;
+  ≥ 5/10 → mode protection.
+- **Renfo et mobilité** : hanches/essuie-glace, routine dos/sciatique quotidienne, étirements, exercices cochables.
+- **Rappels** : export `.ics` vers ton agenda + notifications quand l'appli est ouverte.
+- **« Pourquoi ce plan ? »** (onglet Stats) explique d'où viennent le volume de départ, le plafond et les allures.
 
 Tout est stocké dans le navigateur (localStorage). Il n'y a pas de serveur.
 

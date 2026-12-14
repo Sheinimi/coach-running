@@ -28,54 +28,116 @@ export function ymd(d) {
 }
 export const weekday = (d) => (d.getDay() + 6) % 7; // lundi = 0
 
+
 export const isRun = (a) => ['Run', 'TrailRun', 'VirtualRun'].includes(a.sport_type || a.type);
 const actDate = (a) => new Date(a.start_date_local.replace('Z', ''));
 
-/** Métriques actuelles calculées à partir des activités. */
+export const SPORT_LABELS = {
+  Ride: 'Vélo', VirtualRide: 'Home trainer', GravelRide: 'Gravel', MountainBikeRide: 'VTT', EBikeRide: 'Vélo électrique',
+  Swim: 'Natation', WeightTraining: 'Musculation', Workout: 'Entraînement', Walk: 'Marche', Hike: 'Randonnée',
+  Yoga: 'Yoga', RockClimbing: 'Escalade', Soccer: 'Football', Tennis: 'Tennis', Rowing: 'Aviron', Crossfit: 'CrossFit',
+};
+export const sportLabel = (t) => SPORT_LABELS[t] || t || 'Autre sport';
+
+/** Charge d'une activité : celle d'intervals.icu si dispo, sinon estimation à partir de la durée. */
+const loadOf = (a) => (a.load != null ? a.load : ((a.moving_time || 0) / 3600) * (isRun(a) ? 60 : 45));
+
+/** Convertit « 25:30 », « 1:52:10 », « 1h52 », « 52'30 » en secondes. */
+export function parseTime(str) {
+  if (!str) return null;
+  const s = String(str).trim().toLowerCase().replace(/\s/g, '');
+  let m = s.match(/^(\d+)h(\d{1,2})?(?:[:'](\d{1,2}))?$/);
+  if (m) return +m[1] * 3600 + +(m[2] || 0) * 60 + +(m[3] || 0);
+  m = s.match(/^(\d+)[:'](\d{1,2})(?:[:'"](\d{1,2}))?"?$/);
+  if (m) return m[3] != null ? +m[1] * 3600 + +m[2] * 60 + +m[3] : +m[1] * 60 + +m[2];
+  return null;
+}
+
+/** Métriques actuelles calculées à partir des activités (course + autres sports). */
 export function analyze(activities, now = new Date()) {
-  const runs = activities.filter(isRun).map((a) => ({ ...a, date: actDate(a) }));
+  // Dédoublonnage (même sport, même minute de départ)
+  const seen = new Set();
+  const all = activities
+    .filter((a) => a.start_date_local && a.type)
+    .filter((a) => { const k = (a.sport_type || a.type) + a.start_date_local.slice(0, 16); if (seen.has(k)) return false; seen.add(k); return true; })
+    .map((a) => ({ ...a, date: actDate(a), load: loadOf(a) }));
+  const runs = all.filter(isRun);
+  const others = all.filter((a) => !isRun(a));
   const wk0 = startOfWeek(now);
   const weeks = [];
   for (let i = 11; i >= 0; i--) {
     const start = addDays(wk0, -7 * i);
     const end = addDays(start, 7);
-    const w = runs.filter((r) => r.date >= start && r.date < end);
+    const inW = (a) => a.date >= start && a.date < end;
+    const w = runs.filter(inW);
+    const o = others.filter(inW);
     weeks.push({
-      start,
+      start, current: i === 0,
       km: w.reduce((s, r) => s + r.distance, 0) / 1000,
       count: w.length,
-      current: i === 0,
+      otherHours: o.reduce((s, a) => s + (a.moving_time || 0), 0) / 3600,
+      load: [...w, ...o].reduce((s, a) => s + a.load, 0),
     });
   }
   const full = weeks.slice(-5, -1); // 4 dernières semaines complètes
   const avg4 = full.reduce((s, w) => s + w.km, 0) / 4;
-  const since = (days) => runs.filter((r) => r.date > new Date(now - days * DAY) && r.date <= now);
+  const since = (list, days) => list.filter((r) => r.date > new Date(now - days * DAY) && r.date <= now);
   const km = (list) => list.reduce((s, r) => s + r.distance, 0) / 1000;
-  const r28 = since(28);
-  const acute = km(since(7));
+  const ld = (list) => list.reduce((s, r) => s + r.load, 0);
+  const r28 = since(runs, 28);
+  const acute = km(since(runs, 7));
   const chronic = km(r28) / 4;
+  const loadAcute = ld(since(all, 7));
+  const loadChronic = ld(since(all, 28)) / 4;
   const longest = r28.reduce((m, r) => Math.max(m, r.distance / 1000), 0);
+  const maxWeekKm = Math.max(0, ...weeks.map((w) => w.km));
 
-  // VDOT : meilleure performance des 8 dernières semaines (courses ≥ 3 km, peu de dénivelé).
-  let vdot = null, vdotSource = null;
-  for (const r of since(56)) {
+  // VDOT d'après les entraînements : 2e meilleure perf (la meilleure peut être un bug GPS).
+  const cands = [];
+  for (const r of since(runs, 56)) {
     if (r.distance < 3000 || !r.moving_time) continue;
     if ((r.total_elevation_gain || 0) / (r.distance / 1000) > 20) continue;
+    const pace = r.moving_time / (r.distance / 1000);
+    if (pace < 150) continue; // < 2'30/km : sûrement un vélo mal classé
     const v = vdotFrom(r.distance, r.moving_time);
-    if (v > 20 && v < 85 && (!vdot || v > vdot)) { vdot = v; vdotSource = r; }
+    if (v > 20 && v < 80) cands.push({ v, r });
   }
+  cands.sort((a, b) => b.v - a.v);
+  const pick = cands.length >= 3 ? cands[1] : cands[0];
 
   return {
-    weeks, avg4, acute, chronic,
+    weeks, avg4, acute, chronic, maxWeekKm,
     acwr: chronic > 0 ? acute / chronic : null,
+    loadAcute, loadChronic, loadAcwr: loadChronic > 0 ? loadAcute / loadChronic : null,
+    otherHours28: others.filter((a) => a.date > new Date(now - 28 * DAY)).reduce((s, a) => s + (a.moving_time || 0), 0) / 3600,
     longest, runsPerWeek: r28.length / 4,
-    vdot, vdotSource,
-    runs,
-    lastRun: runs.sort((a, b) => b.date - a.date)[0] || null,
+    vdot: pick?.v || null, vdotSource: pick?.r || null,
+    runs, others,
   };
 }
 
-/** État de forme : douleurs / fatigue récentes et charge aiguë/chronique. */
+/** VDOT retenu et explication : saisie manuelle > records déclarés > entraînements. */
+export function resolveVdot(profile, metrics, now = new Date()) {
+  if (Number(profile.vdotOverride)) return { vdot: Number(profile.vdotOverride), source: 'Valeur saisie manuellement.' };
+  let best = null;
+  for (const [k, r] of Object.entries(profile.records || {})) {
+    const t = parseTime(r?.time);
+    if (!t || !GOALS[k]?.dist) continue;
+    const age = Math.max(0, now.getFullYear() - (Number(r.year) || now.getFullYear()));
+    const v = vdotFrom(GOALS[k].dist, t) - Math.max(0, age - 1) * 1.5; // un record ancien compte moins
+    if (!best || v > best.v) best = { v, k, r, age };
+  }
+  if (best) {
+    return { vdot: best.v, source: `D'après ton record sur ${GOALS[best.k].label} (${best.r.time}${best.r.year ? `, ${best.r.year}` : ''})${best.age > 1 ? ', ajusté car ancien' : ''}.` };
+  }
+  if (metrics.vdot) {
+    const r = metrics.vdotSource;
+    return { vdot: metrics.vdot, source: `Estimé d'après tes entraînements (« ${r.name} » du ${r.date.toLocaleDateString('fr-FR')}). Renseigne tes records dans le questionnaire pour plus de justesse.` };
+  }
+  return { vdot: 35, source: 'Valeur par défaut : renseigne tes records dans le questionnaire.' };
+}
+
+/** État de forme : douleurs / fatigue récentes et charge aiguë/chronique (tous sports). */
 export function assessStatus(profile, metrics, checkins, today) {
   const reasons = [];
   let maxPain = 0, maxFatigue = 0;
@@ -98,13 +160,14 @@ export function assessStatus(profile, metrics, checkins, today) {
     if (level === 'ok') level = 'prudence';
     reasons.push(`Fatigue élevée (${maxFatigue}/5) : allègement de la semaine.`);
   }
-  if (metrics.acwr && metrics.chronic > 5) {
-    if (metrics.acwr > 1.5) {
-      if (level === 'ok') level = 'prudence';
-      reasons.push(`Charge des 7 derniers jours ${Math.round(metrics.acwr * 100)} % de ta moyenne : forte hausse, risque de blessure.`);
-    } else if (metrics.acwr > 1.3) {
-      reasons.push(`Charge en hausse (${Math.round(metrics.acwr * 100)} % de ta moyenne) : reste sur les allures prévues.`);
-    }
+  const useLoad = metrics.loadChronic > 20;
+  const ratio = useLoad ? metrics.loadAcwr : metrics.chronic > 5 ? metrics.acwr : null;
+  const what = useLoad ? 'Charge totale (tous sports)' : 'Volume de course';
+  if (ratio > 1.5) {
+    if (level === 'ok') level = 'prudence';
+    reasons.push(`${what} des 7 derniers jours à ${Math.round(ratio * 100)} % de ta moyenne : forte hausse, la course est allégée.`);
+  } else if (ratio > 1.3) {
+    reasons.push(`${what} en hausse (${Math.round(ratio * 100)} % de ta moyenne) : reste sur les allures prévues.`);
   }
   return { level, reasons, maxPain, maxFatigue };
 }
@@ -122,18 +185,31 @@ function phaseFor(i, nWeeks, goal, hasRace) {
 }
 
 const TAPER = { 1: [0.6], 2: [0.55, 0.75], 3: [0.45, 0.65, 0.85] };
+export const PROGRESSION = {
+  prudente: { rate: 0.05, label: 'Prudente (+5 %/semaine)' },
+  standard: { rate: 0.08, label: 'Standard (+8 %/semaine)' },
+  ambitieuse: { rate: 0.1, label: 'Ambitieuse (+10 %/semaine)' },
+};
+export const WEEK_MODES = {
+  normale: { label: 'Normale', factor: 1, qMax: 9, long: 1 },
+  allegee: { label: 'Allégée', factor: 0.75, qMax: 1, long: 0.85 },
+  chargee: { label: 'Très chargée', factor: 0.5, qMax: 0, long: 0.7 },
+};
 
-function pickQualityDays(days, longDay, n) {
-  const dist = (a, b) => Math.min(Math.abs(a - b), 7 - Math.abs(a - b));
+const circ = (a, b) => Math.min(Math.abs(a - b), 7 - Math.abs(a - b));
+
+function pickQualityDays(days, longDay, n, hard, medium) {
   const chosen = [];
-  const pool = days.filter((d) => d !== longDay);
-  for (let k = 0; k < n && pool.length; k++) {
-    let best = null, bestScore = -1;
-    for (const d of pool) {
-      if (chosen.includes(d)) continue;
-      const others = [longDay, ...chosen];
-      let score = Math.min(...others.map((o) => dist(d, o)));
-      if ((d + 1) % 7 === longDay) score -= 0.5; // éviter la veille de la sortie longue
+  for (let k = 0; k < n; k++) {
+    let best = null, bestScore = -Infinity;
+    for (const d of days) {
+      if (d === longDay || chosen.includes(d)) continue;
+      const ref = [longDay, ...chosen].filter((x) => x != null);
+      let score = ref.length ? Math.min(...ref.map((o) => circ(d, o))) : 3;
+      if (longDay != null && (d + 1) % 7 === longDay) score -= 0.5;
+      if (hard.has(d)) score -= 3; // pas de fractionné le jour d'une séance dure ailleurs
+      if (hard.has((d + 6) % 7)) score -= 1.5; // ni le lendemain
+      if (medium.has(d)) score -= 0.5;
       if (score > bestScore) { bestScore = score; best = d; }
     }
     if (best === null) break;
@@ -142,35 +218,51 @@ function pickQualityDays(days, longDay, n) {
   return chosen;
 }
 
-function qualitySession(phase, goalKey, n, weekIdx, P, racePace, profile) {
+function qualitySession(phase, goalKey, n, weekIdx, P, racePace, profile, lvl) {
+  const L = (low, mid, high) => (lvl === 0 ? low : lvl === 1 ? mid : high);
+  const wuKm = (17 * 60) / P.E + (10 * 60) / P.E; // échauffement + retour au calme
+  const kmOf = (workKm, recSec) => Math.round(wuKm + workKm + recSec / P.Eslow);
   const wu = 'Échauffement 15-20 min en endurance + gammes';
   const cd = 'retour au calme 10 min';
   const itbNote = profile.itb ? ' Essuie-glace : évite de forcer en descente et sur les routes en dévers.' : '';
   const raceLabel = GOALS[goalKey]?.label;
   if (phase === 'affûtage') {
-    return { title: 'Rappel d\'allure', km: 8, pace: racePace, desc: `${wu}, puis 4 × 1 km à allure objectif (${fmtPace(racePace)}/km), récup 1'30 en trottinant, ${cd}. On garde le rythme sans se fatiguer.` };
+    const r = L(3, 4, 5);
+    return { title: 'Rappel d\'allure', km: kmOf(r, r * 90), pace: racePace, desc: `${wu}, puis ${r} × 1 km à allure objectif (${fmtPace(racePace)}/km), récup 1'30 en trottinant, ${cd}. On garde le rythme sans se fatiguer.` };
   }
   if (phase === 'foncier') {
     if ((weekIdx + n) % 2 === 0) {
-      return { title: 'Fartlek', km: 8, pace: P.T, desc: `${wu}, puis 8 × (1' vite ~${fmtPace(P.T)}/km / 1'30 lent), ${cd}.${itbNote}` };
+      const r = L(6, 8, 10);
+      return { title: 'Fartlek', km: kmOf(r * (60 / P.T), r * 90), pace: P.T, desc: `${wu}, puis ${r} × (1' vite ~${fmtPace(P.T)}/km / 1'30 lent), ${cd}.${itbNote}` };
     }
-    return { title: 'Côtes courtes', km: 8, pace: P.I, desc: `${wu}, puis 8 × 30" en côte (pente modérée) en montée dynamique, retour en marchant/trottinant, ${cd}.${profile.itb ? ' Redescends très tranquillement : la descente irrite la bandelette.' : ''}` };
+    const r = L(6, 8, 10);
+    return { title: 'Côtes courtes', km: kmOf(r * (30 / P.I), r * 60), pace: P.I, desc: `${wu}, puis ${r} × 30" en côte (pente modérée) en montée dynamique, retour en marchant/trottinant, ${cd}.${profile.itb ? ' Redescends très tranquillement : la descente irrite la bandelette.' : ''}` };
   }
-  const reps = Math.min(4, 2 + Math.floor(weekIdx / 2));
-  const seuil = { title: 'Seuil', km: 8 + reps * 1.5, pace: P.T, desc: `${wu}, puis ${reps} × 10' à allure seuil (${fmtPace(P.T)}/km), récup 2' trot, ${cd}. Effort « confortablement difficile ».${itbNote}` };
+  const reps = Math.min(L(2, 3, 4), 2 + Math.floor(weekIdx / 3));
+  const len = L(8, 10, 10);
+  const seuil = { title: 'Seuil', km: kmOf((reps * len * 60) / P.T, reps * 120), pace: P.T, desc: `${wu}, puis ${reps} × ${len}' à allure seuil (${fmtPace(P.T)}/km), récup 2' trot, ${cd}. Effort « confortablement difficile ».${itbNote}` };
+  const vl = L([4, 800], [5, 1000], [6, 1000]);
+  const vc = L(8, 10, 12);
   const vma = weekIdx % 2 === 0
-    ? { title: 'VMA longue', km: 10, pace: P.I, desc: `${wu}, puis 5 × 1000 m à ${fmtPace(P.I)}/km, récup 2'30 trot, ${cd}.${itbNote}` }
-    : { title: 'VMA courte', km: 9, pace: P.R, desc: `${wu}, puis 10 × 400 m à ${fmtPace(P.R)}/km, récup 1'30 trot, ${cd}.${itbNote}` };
+    ? { title: 'VMA longue', km: kmOf((vl[0] * vl[1]) / 1000, vl[0] * 150), pace: P.I, desc: `${wu}, puis ${vl[0]} × ${vl[1]} m à ${fmtPace(P.I)}/km, récup 2'30 trot, ${cd}.${itbNote}` }
+    : { title: 'VMA courte', km: kmOf(vc * 0.4, vc * 90), pace: P.R, desc: `${wu}, puis ${vc} × 400 m à ${fmtPace(P.R)}/km, récup 1'30 trot, ${cd}.${itbNote}` };
   if (phase === 'développement') return n === 0 ? seuil : vma;
-  // spécifique
-  const spec = {
-    '5k': { title: 'Allure 5 km', km: 9, desc: `5 × 1000 m à allure 5 km (${fmtPace(racePace)}/km), récup 2'` },
-    '10k': { title: 'Allure 10 km', km: 11, desc: `3 × 2 km à allure 10 km (${fmtPace(racePace)}/km), récup 2'` },
-    semi: { title: 'Allure semi', km: 13, desc: `3 × 3 km à allure semi (${fmtPace(racePace)}/km), récup 2'` },
-    marathon: { title: 'Allure marathon', km: 16, desc: `2 × 5 km à allure marathon (${fmtPace(racePace)}/km), récup 3' trot` },
+  const specs = {
+    '5k': [L(4, 5, 6), 1, 120, 'allure 5 km'],
+    '10k': [L(2, 3, 4), 2, 120, 'allure 10 km'],
+    semi: [L(2, 3, 3), L(3, 3, 4), 120, 'allure semi'],
+    marathon: [2, L(4, 5, 6), 180, 'allure marathon'],
   }[goalKey];
-  if (n === 0 && spec) return { ...spec, pace: racePace, desc: `${wu}, puis ${spec.desc}, ${cd}. Objectif ${raceLabel}.${itbNote}` };
+  if (n === 0 && specs) {
+    const [r, d, rec, lbl] = specs;
+    return { title: `Allure ${GOALS[goalKey].label}`, km: kmOf(r * d, r * rec), pace: racePace, desc: `${wu}, puis ${r} × ${d} km à ${lbl} (${fmtPace(racePace)}/km), récup ${rec / 60}' trot, ${cd}. Objectif ${raceLabel}.${itbNote}` };
+  }
   return ['5k', '10k'].includes(goalKey) ? vma : seuil;
+}
+
+/** Séances d'autres sports prévues un jour donné (lundi = 0). */
+export function othersOn(profile, d) {
+  return (profile.otherSports || []).filter((o) => (o.days || []).includes(d));
 }
 
 /** Génère le plan depuis la semaine en cours jusqu'à l'objectif (ou 4 semaines glissantes). */
@@ -179,9 +271,10 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
   today.setHours(0, 0, 0, 0);
   const goalKey = profile.goal || 'none';
   const goal = GOALS[goalKey];
-  const vdot = Number(profile.vdotOverride) || metrics.vdot || 35;
+  const { vdot, source: vdotSource } = resolveVdot(profile, metrics, today);
   const P = paces(vdot);
   const warnings = [];
+  const explain = [];
   const wk0 = startOfWeek(today);
 
   let raceDate = null, nWeeks = 4;
@@ -189,23 +282,47 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
     const rd = new Date(profile.raceDate + 'T00:00');
     const n = Math.round((startOfWeek(rd) - wk0) / (7 * DAY)) + 1;
     if (rd >= today) { raceDate = rd; nWeeks = n; }
-    else warnings.push('La date de course est passée : choisis un nouvel objectif dans les réglages.');
+    else warnings.push('La date de course est passée : choisis un nouvel objectif dans le questionnaire.');
   }
-  if (nWeeks > 24) { warnings.push('Course dans plus de 24 semaines : le plan affiche les 24 premières.'); }
+  if (nWeeks > 24) warnings.push('Course dans plus de 24 semaines : le plan affiche les 24 premières.');
   const shown = Math.min(nWeeks, 24);
   const racePace = goal.dist ? predictTime(vdot, goal.dist) / (goal.dist / 1000) : null;
   const status = assessStatus(profile, metrics, checkins, today);
 
-  const baseline = Math.max(metrics.avg4 || 0, Number(profile.minWeeklyKm) || 12);
-  const cap = Math.max(baseline, Math.min(goal.cap, Math.max(baseline * 1.4, baseline + 10), (profile.days?.length || 4) * 12));
-  if (goalKey === 'marathon' && baseline < 30) warnings.push('Ton volume actuel est faible pour un marathon : vise d\'abord 30-40 km/semaine réguliers.');
-  if (goalKey === 'semi' && baseline < 20) warnings.push('Volume actuel un peu juste pour un semi : la progression sera prudente.');
+  // --- Volume de départ et plafond ---
+  const declared = Number(profile.currentWeeklyKm) || 0;
+  const maxEver = Number(profile.maxWeeklyKmEver) || 0;
+  let baseline;
+  if (declared) {
+    baseline = declared;
+    explain.push(`Volume de départ : ${declared} km/semaine (ta réponse au questionnaire ; mesuré sur 4 semaines : ${metrics.avg4.toFixed(0)} km).`);
+  } else {
+    baseline = Math.max(metrics.avg4 || 0, 8);
+    explain.push(`Volume de départ : ${baseline.toFixed(0)} km/semaine (moyenne mesurée des 4 dernières semaines).`);
+  }
+  const priority = profile.priority || 'equilibre';
+  const prog = PROGRESSION[profile.progression] || PROGRESSION[(profile.runningYears === '<1') ? 'prudente' : 'standard'];
+  let rate = prog.rate * (priority === 'autres' ? 0.6 : 1);
+  const ref = maxEver ? Math.max(maxEver, baseline) : Math.max(metrics.maxWeekKm, baseline);
+  let cap = Math.min(goal.cap, ref * 1.2, baseline + 15);
+  if (profile.maxWeeklyKmCap) cap = Math.min(cap, Number(profile.maxWeeklyKmCap));
+  cap = Math.max(cap, baseline);
+  explain.push(`Progression : ${prog.label}${priority === 'autres' ? ', réduite car les autres sports sont prioritaires' : ''}, avec une semaine allégée toutes les 4.`);
+  explain.push(`Plafond de ce plan : ${Math.round(cap)} km/semaine (au plus 20 % au-dessus de ta plus grosse semaine${maxEver ? ' déclarée' : ' mesurée'} : ${Math.round(ref)} km, et pas plus de +15 km par rapport au départ).`);
+  if (goalKey === 'marathon' && cap < 35) warnings.push('Avec ce volume, un marathon sera difficile : envisage d\'abord un semi, ou une date plus lointaine.');
+  if (goalKey === 'semi' && cap < 22) warnings.push('Volume un peu juste pour un semi : vise surtout de le finir confortablement.');
 
-  let days = [...(profile.days?.length ? profile.days : [1, 3, 5, 6])].sort((a, b) => a - b);
+  const days = [...(profile.days?.length ? profile.days : [1, 3, 6])].map(Number).sort((a, b) => a - b);
   const baseLongDay = days.includes(Number(profile.longDay)) ? Number(profile.longDay) : days[days.length - 1];
+  const hard = new Set(), medium = new Set();
+  for (let d = 0; d < 7; d++) for (const o of othersOn(profile, d)) (o.intensity === 'dur' ? hard : o.intensity === 'modere' ? medium : new Set()).add(d);
+  const hardCount = (profile.otherSports || []).reduce((s, o) => s + (o.intensity === 'dur' ? (o.days || []).length : 0), 0);
+  const hasMuscu = (profile.otherSports || []).some((o) => /muscu|renfo|crossfit|weight/i.test(o.sport));
+  const maxQ = profile.maxQuality === '' || profile.maxQuality == null || profile.maxQuality === 'auto' ? 9 : Number(profile.maxQuality);
+  if (hardCount) explain.push(`${hardCount} séance(s) intense(s) d'autres sports par semaine : pas de fractionné ces jours-là ni le lendemain${priority === 'autres' || (priority === 'equilibre' && hardCount >= 3) ? ', et une séance de qualité en moins en course' : ''}.`);
 
   let v = baseline;
-  let longPrev = Math.max(metrics.longest || 0, baseline * 0.3, 5);
+  let longPrev = Math.max(Number(profile.longestRecentKm) || metrics.longest || 0, 4);
   let peak = baseline;
   const weeks = [];
 
@@ -213,19 +330,27 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
     const start = addDays(wk0, 7 * i);
     const phase = phaseFor(i, nWeeks, goal, !!raceDate);
     const fromEnd = nWeeks - 1 - i;
+    const mode = WEEK_MODES[profile.weekModes?.[ymd(start)]] ? profile.weekModes[ymd(start)] : 'normale';
+    const M = WEEK_MODES[mode];
     const deload = phase !== 'affûtage' && i % 4 === 3;
     let target;
     if (phase === 'affûtage') target = peak * TAPER[goal.taper][fromEnd];
     else if (deload) target = v * 0.75;
-    else { if (i > 0) v = Math.min(cap, v * 1.07); target = v; peak = Math.max(peak, v); }
+    else { if (i > 0) v = Math.min(cap, v * (1 + rate)); target = v; peak = Math.max(peak, v); }
+    target *= M.factor;
 
-    let qCount = phase === 'foncier' ? (days.length >= 5 ? 2 : 1) : phase === 'affûtage' ? 1 : days.length >= 5 ? 2 : 1;
+    let qCount = phase === 'affûtage' ? 1 : days.length >= 5 ? 2 : 1;
+    if (days.length <= 2) qCount = phase === 'foncier' ? 0 : 1;
+    if (priority === 'equilibre' && hardCount >= 3) qCount -= 1;
+    if (phase !== 'foncier' && priority !== 'autres') qCount = Math.max(qCount, 1);
+    if (priority === 'autres') qCount = Math.min(qCount, hardCount >= 2 ? 0 : 1);
     if (deload) qCount = Math.min(qCount, 1);
-    qCount = Math.min(qCount, days.length - 1);
+    qCount = Math.max(0, Math.min(qCount, maxQ, M.qMax, days.length - 1));
 
     const weekStatus = i === 0 ? status : { level: 'ok' };
     if (weekStatus.level === 'protection') { target *= 0.6; qCount = 0; }
     else if (weekStatus.level === 'prudence') { target *= 0.85; qCount = Math.max(0, qCount - 1); }
+    const lvl = target < 25 ? 0 : target < 40 ? 1 : 2;
 
     // Semaine de course
     let raceDay = null;
@@ -239,80 +364,92 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
     }
 
     let qDays;
-    if (raceDay !== null) qDays = qCount ? wDays.filter((d) => d <= raceDay - 3).slice(0, 1) : [];
-    else qDays = pickQualityDays(wDays, longDay, qCount);
+    if (raceDay !== null) qDays = qCount ? wDays.filter((d) => d <= raceDay - 3 && !hard.has(d)).slice(0, 1) : [];
+    else qDays = pickQualityDays(wDays, longDay, qCount, hard, medium);
 
     let longKm = 0;
     if (longDay !== null && wDays.includes(longDay)) {
       longKm = target * (wDays.length <= 3 ? 0.4 : wDays.length === 4 ? 0.35 : 0.3);
-      longKm = Math.min(longKm, goal.longCap, deload || weekStatus.level !== 'ok' ? longPrev * 0.8 : longPrev + 2);
-      longKm = Math.max(5, longKm);
-      if (!deload && weekStatus.level === 'ok') longPrev = Math.max(longPrev, longKm);
+      const easyWeek = deload || weekStatus.level !== 'ok' || mode !== 'normale';
+      longKm = Math.min(longKm, goal.longCap, easyWeek ? longPrev * 0.85 * M.long : longPrev + 1.5);
+      longKm = Math.max(4, longKm);
+      if (!easyWeek) longPrev = Math.max(longPrev, longKm);
     }
 
-    const qualities = qDays.map((d, n) => ({ d, s: qualitySession(phase, goalKey, n, i, P, racePace, profile) }));
+    const qualities = qDays.map((d, n) => ({ d, s: qualitySession(phase, goalKey, n, i, P, racePace, profile, lvl) }));
     const qKm = qualities.reduce((s, q) => s + q.s.km, 0);
-    const easyDays = wDays.filter((d) => d !== longDay && d !== raceDay && !qDays.includes(d));
     const raceKm = raceDay !== null ? Math.round(goal.dist / 100) / 10 : 0;
-    let easyKm = easyDays.length ? Math.max(4, (target - longKm - qKm - raceKm) / easyDays.length) : 0;
-    if (longKm) easyKm = Math.min(easyKm, Math.max(4, longKm * 0.7));
+    let easyDays = wDays.filter((d) => d !== longDay && d !== raceDay && !qDays.includes(d));
+    // Trop de jours pour le volume visé : on retire des footings (d'abord ceux qui tombent un jour d'autre sport).
+    const minEasy = 4;
+    easyDays.sort((a, b) => (hard.has(b) + medium.has(b) * 0.5) - (hard.has(a) + medium.has(a) * 0.5));
+    while (easyDays.length && longKm + qKm + raceKm + easyDays.length * minEasy > target * 1.1) easyDays.shift();
+    easyDays.sort((a, b) => a - b);
+    let easyKm = easyDays.length ? Math.max(minEasy, (target - longKm - qKm - raceKm) / easyDays.length) : 0;
+    if (longKm) easyKm = Math.min(easyKm, Math.max(minEasy, longKm * 0.75));
 
     const out = [];
     let stridesGiven = false;
     for (let d = 0; d < 7; d++) {
       const date = addDays(start, d);
+      const others = othersOn(profile, d);
       let session;
       if (d === raceDay) {
         session = { type: 'race', title: `Course : ${goal.label}`, km: raceKm, pace: racePace, desc: `Jour J ! Échauffement 10-15 min (sauf marathon : 5 min), départ prudent puis allure cible ${fmtPace(racePace)}/km. Temps estimé : ${fmtTime(racePace * raceKm)}.` };
       } else if (qDays.includes(d)) {
         const q = qualities.find((x) => x.d === d).s;
-        session = { type: 'quality', ...q, km: Math.round(q.km) };
+        session = { type: 'quality', ...q };
       } else if (d === longDay && longKm) {
-        let desc = `Sortie longue en endurance fondamentale (${fmtPace(P.E)}-${fmtPace(P.Eslow)}/km). Hydrate-toi, teste ton ravitaillement.`;
-        if (phase === 'spécifique' && ['semi', 'marathon'].includes(goalKey) && !deload)
-          desc = `Sortie longue : ${Math.round(longKm * 0.65)} km en endurance puis les ${Math.round(longKm * 0.35)} derniers km à allure ${goalKey === 'semi' ? 'semi' : 'marathon'} (${fmtPace(racePace)}/km).`;
+        let desc = `Sortie longue en endurance fondamentale (${fmtPace(P.E)}-${fmtPace(P.Eslow)}/km). Hydrate-toi.`;
+        if (phase === 'spécifique' && ['semi', 'marathon'].includes(goalKey) && !deload && mode === 'normale')
+          desc = `Sortie longue : ${Math.round(longKm * 0.7)} km en endurance puis les ${Math.round(longKm * 0.3)} derniers km à allure ${goalKey === 'semi' ? 'semi' : 'marathon'} (${fmtPace(racePace)}/km).`;
+        if (hard.has((d + 6) % 7)) desc += ' Tu as une séance intense la veille : pars très doucement, quitte à raccourcir.';
         if (profile.itb) desc += ' Essuie-glace : change de côté de route, limite les longues descentes, cadence courte et rapide.';
         session = { type: 'long', title: 'Sortie longue', km: Math.round(longKm), pace: P.E, desc };
-      } else if (wDays.includes(d)) {
-        const recovery = qDays.includes((d + 6) % 7) || (weekStatus.level === 'protection');
+      } else if (easyDays.includes(d)) {
+        const recovery = qDays.includes((d + 6) % 7) || hard.has(d) || hard.has((d + 6) % 7) || weekStatus.level === 'protection';
         const strides = !recovery && !stridesGiven && phase !== 'affûtage' && weekStatus.level === 'ok';
         if (strides) stridesGiven = true;
-        const km = Math.round(recovery ? Math.max(4, easyKm * 0.8) : easyKm);
+        const km = Math.round(recovery ? Math.max(minEasy, easyKm * 0.8) : easyKm);
         session = recovery
           ? { type: 'easy', title: 'Footing récupération', km, pace: P.Eslow, desc: `Très facile, en aisance respiratoire totale (${fmtPace(P.Eslow)}/km ou plus lent).` }
           : { type: 'easy', title: 'Endurance fondamentale', km, pace: P.E, desc: `Footing en endurance fondamentale (${fmtPace(P.E)}-${fmtPace(P.Eslow)}/km), tu dois pouvoir parler.${strides ? ' Termine par 6 lignes droites de 80 m en accélération progressive.' : ''}` };
       } else {
-        session = { type: 'rest', title: 'Repos', km: 0, desc: 'Pas de course. Marche, vélo tranquille ou natation possibles.' };
+        session = others.length
+          ? { type: 'rest', title: 'Pas de course', km: 0, desc: 'Journée consacrée à ton autre sport.' }
+          : { type: 'rest', title: 'Repos', km: 0, desc: 'Pas de course. Marche, vélo tranquille ou natation possibles.' };
       }
-      out.push({ date, ymd: ymd(date), session, routines: [] });
+      out.push({ date, ymd: ymd(date), session, others, routines: [] });
     }
 
     // Routines de renfo / mobilité
-    const runDays = out.filter((x) => x.session.km > 0);
-    runDays.forEach((x) => x.routines.push('post_run'));
-    const light = out.filter((x) => ['rest', 'easy'].includes(x.session.type) && x.date.getTime() !== raceDate?.getTime());
+    out.filter((x) => x.session.km > 0).forEach((x) => x.routines.push('post_run'));
+    const light = out.filter((x) => ['rest', 'easy'].includes(x.session.type) && !hard.has(weekday(x.date)));
     const notBeforeHard = light.filter((x) => {
-      const next = out[weekday(x.date) + 1];
-      return !next || !['quality', 'long', 'race'].includes(next.session.type);
+      const nd = weekday(x.date) + 1;
+      const next = out[nd];
+      return !next || (!['quality', 'long', 'race'].includes(next.session.type) && !hard.has(nd));
     });
-    const others = light.filter((x) => !notBeforeHard.includes(x));
+    const rest2 = light.filter((x) => !notBeforeHard.includes(x));
     const spread = (pref, rest, n) => {
       const pool = (pref.length >= n ? pref : [...pref, ...rest.slice(0, n - pref.length)]).sort((a, b) => a.date - b.date);
       if (pool.length <= n) return pool;
       return Array.from({ length: n }, (_, k) => pool[Math.round((k * (pool.length - 1)) / Math.max(1, n - 1))]);
     };
-    const renfoN = raceDay !== null ? 1 : weekStatus.level === 'protection' ? 4 : 3;
-    if (profile.itb) spread(notBeforeHard, others, renfoN).forEach((x) => x.routines.push('itb'));
+    const renfoN = raceDay !== null || mode === 'chargee' ? 1 : weekStatus.level === 'protection' ? 4 : hasMuscu ? 2 : 3;
+    if (profile.itb) spread(notBeforeHard, rest2, renfoN).forEach((x) => x.routines.push('itb'));
     if (profile.sciatique) out.forEach((x) => x.routines.unshift('sciatique')); // quotidien, court
-    const coreN = profile.itb || raceDay !== null ? 1 : 2;
-    spread(notBeforeHard.filter((x) => !x.routines.includes('itb')), others.filter((x) => !x.routines.includes('itb')), coreN).forEach((x) => x.routines.push('core'));
+    if (!hasMuscu) {
+      const coreN = profile.itb || raceDay !== null || mode !== 'normale' ? 1 : 2;
+      spread(notBeforeHard.filter((x) => !x.routines.includes('itb')), rest2.filter((x) => !x.routines.includes('itb')), coreN).forEach((x) => x.routines.push('core'));
+    }
 
     weeks.push({
-      start, phase, deload, status: weekStatus,
+      start, phase, deload, mode, status: weekStatus,
       targetKm: Math.round(out.reduce((s, x) => s + x.session.km, 0)),
       days: out,
     });
   }
 
-  return { vdot, paces: P, racePace, goal, goalKey, raceDate, status, weeks, warnings, baseline };
+  return { vdot, vdotSource, paces: P, racePace, goal, goalKey, raceDate, status, weeks, warnings, explain, baseline, cap };
 }

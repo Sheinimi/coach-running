@@ -1,5 +1,6 @@
 import * as src from './intervals.js';
-import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, addDays, isRun } from './plan.js';
+import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODES, PROGRESSION } from './plan.js';
+import { STEPS, renderWizard, otherRow } from './wizard.js';
 import { EXERCISES, ROUTINES } from './exercises.js';
 import { fmtPace, fmtTime, predictTime } from './vdot.js';
 import { planToIcs, downloadIcs } from './ics.js';
@@ -9,8 +10,9 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; 
 const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
 const DEFAULT_PROFILE = {
-  goal: '10k', raceDate: '', days: [1, 3, 5, 6], longDay: 6,
-  itb: true, sciatique: true, vdotOverride: '', minWeeklyKm: 12,
+  goal: '10k', raceDate: '', days: [1, 3, 6], longDay: 6,
+  itb: true, sciatique: true, vdotOverride: '', records: {}, otherSports: [],
+  priority: 'equilibre', maxQuality: 'auto', weekModes: {}, onboarded: false,
   reminderTime: '07:30', notifications: false,
 };
 let profile = { ...DEFAULT_PROFILE, ...load('profile', {}) };
@@ -18,6 +20,7 @@ let checkins = load('checkins', {});
 let done = load('done', {});
 let tab = location.hash.slice(1) || 'today';
 let plan, metrics, acts;
+let wiz = null; // { step, draft } pendant le questionnaire
 const $ = (s) => document.querySelector(s);
 const h = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -36,6 +39,8 @@ function recompute() {
 }
 
 const runsOn = (date) => metrics.runs.filter((r) => ymd(r.date) === date);
+const othersDoneOn = (date) => metrics.others.filter((a) => ymd(a.date) === date);
+const INT_TXT = { facile: 'facile', modere: 'modéré', dur: 'intense' };
 const allDays = () => plan.weeks.flatMap((w) => w.days);
 
 // ---------- Rendu ----------
@@ -58,6 +63,8 @@ function sessionCard(day, big = false) {
         ${s.km ? `<span class="km">${s.km} km</span>` : ''}
       </div>
       ${big ? `<p>${h(s.desc)}</p>` : ''}
+      ${day.others?.length ? `<div class="others">${day.others.map((o) => `<span class="other ${o.intensity}">${h(o.sport)} · ${INT_TXT[o.intensity] || ''}</span>`).join('')}</div>` : ''}
+      ${othersDoneOn(day.ymd).length ? `<div class="strava-done">✔ ${othersDoneOn(day.ymd).map((a) => `${h(sportLabel(a.type))} ${Math.round((a.moving_time || 0) / 60)} min`).join(', ')}</div>` : ''}
       ${runs.length ? `<div class="strava-done">✔ Fait : ${doneKm.toFixed(1)} km · ${runs.map((r) => `${h(r.name)} (${fmtPace(r.moving_time / (r.distance / 1000))}/km)`).join(', ')}</div>` : ''}
     </div>`;
 }
@@ -123,12 +130,14 @@ function renderToday() {
   const tomorrow = days[idx + 1];
   const week = plan.weeks[0];
   return `
+    ${!profile.onboarded ? '<div class="banner info"><b>Personnalise ton plan</b><p class="small">Réponds à quelques questions (volume habituel, vrais records, autres sports…) pour un plan à ta mesure.</p><button id="openWizard">Répondre au questionnaire</button></div>' : ''}
     ${statusBanner()}
     <section class="card">
       <div class="row between"><h2>${DAY_NAMES[(new Date().getDay() + 6) % 7]} ${new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}</h2>
       <span class="pill">${h(week.phase)}${week.deload ? ' · allègement' : ''}</span></div>
       ${sessionCard(day, true)}
       ${day.session.pace ? `<p class="small muted">Allure cible : <b>${fmtPace(day.session.pace)}/km</b></p>` : ''}
+      ${weekModeSelect(week)}
     </section>
     <section class="card">
       <h3>Renfo & mobilité du jour</h3>
@@ -150,6 +159,7 @@ function renderWeek() {
         <div class="small muted">${h(PHASE_TXT[w.phase])}${w.deload ? ' · semaine d\'allègement' : ''}</div></div>
         <span class="km">${i === 0 ? `${doneKm.toFixed(0)} / ` : ''}${w.targetKm} km</span>
       </summary>
+      ${weekModeSelect(w)}
       ${w.days.map((d) => `
         <div class="dayrow ${d.ymd === today ? 'today' : ''} ${d.ymd < today ? 'past' : ''}">
           <div class="dname">${DAY_NAMES[(d.date.getDay() + 6) % 7].slice(0, 3)} ${d.date.getDate()}</div>
@@ -160,6 +170,11 @@ function renderWeek() {
         </div>`).join('')}
     </details>`;
   }).join('');
+}
+
+function weekModeSelect(w) {
+  return `<label class="weekmode">Semaine ${w === plan.weeks[0] ? 'en cours' : ''} chargée ailleurs (travail, autres sports, fatigue) ?
+    <select data-week="${ymd(w.start)}">${Object.entries(WEEK_MODES).map(([k, m]) => `<option value="${k}" ${w.mode === k ? 'selected' : ''}>${m.label}${k === 'allegee' ? ' (−25 %, 1 séance dure max)' : k === 'chargee' ? ' (−50 %, que de l\'endurance)' : ''}</option>`).join('')}</select></label>`;
 }
 
 function renderExercises() {
@@ -180,7 +195,8 @@ function renderStats() {
   const max = Math.max(...w.map((x) => x.km), 1);
   const P = plan.paces;
   const preds = [['5 km', 5000], ['10 km', 10000], ['Semi', 21097], ['Marathon', 42195]];
-  const acwr = metrics.acwr;
+  const useLoad = metrics.loadChronic > 20;
+  const acwr = useLoad ? metrics.loadAcwr : metrics.acwr;
   const acwrTxt = acwr == null ? '–' : `${Math.round(acwr * 100)} %`;
   const acwrState = acwr == null ? '' : acwr > 1.5 ? '⚠️ trop rapide' : acwr > 1.3 ? '↗ en hausse' : acwr < 0.8 ? '↘ en baisse' : '✔ stable';
   return `
@@ -199,11 +215,17 @@ function renderStats() {
       <div class="stat"><span>Moyenne 4 sem.</span><b>${metrics.avg4.toFixed(1)} km</b></div>
       <div class="stat"><span>Sorties / sem.</span><b>${metrics.runsPerWeek.toFixed(1)}</b></div>
       <div class="stat"><span>Plus longue (28 j)</span><b>${metrics.longest.toFixed(1)} km</b></div>
-      <div class="stat"><span>Charge 7 j vs moyenne</span><b>${acwrTxt}</b><small>${acwrState}</small></div>
+      <div class="stat"><span>Autres sports (28 j)</span><b>${metrics.otherHours28.toFixed(1)} h</b></div>
+      <div class="stat"><span>${useLoad ? 'Charge totale' : 'Volume'} 7 j vs moyenne</span><b>${acwrTxt}</b><small>${acwrState}</small></div>
+    </section>
+    <section class="card">
+      <h3>Pourquoi ce plan ?</h3>
+      <ul class="small">${plan.explain.map((x) => `<li>${h(x)}</li>`).join('')}</ul>
+      <button class="ghost small" id="openWizard">Modifier mes réponses</button>
     </section>
     <section class="card">
       <h3>Forme estimée : VDOT ${plan.vdot.toFixed(1)}</h3>
-      <p class="small muted">${profile.vdotOverride ? 'Valeur saisie manuellement.' : metrics.vdotSource ? `D'après « ${h(metrics.vdotSource.name)} » du ${metrics.vdotSource.date.toLocaleDateString('fr-FR')} (${(metrics.vdotSource.distance / 1000).toFixed(1)} km en ${fmtTime(metrics.vdotSource.moving_time)}).` : 'Valeur par défaut : pas assez de données.'}</p>
+      <p class="small muted">${h(plan.vdotSource)}</p>
       <table>
         <tr><th>Allure</th><th>min/km</th><th>Usage</th></tr>
         <tr><td>Récupération</td><td>${fmtPace(P.Eslow)}</td><td>footings de récup</td></tr>
@@ -213,7 +235,8 @@ function renderStats() {
         <tr><td>VMA (I)</td><td>${fmtPace(P.I)}</td><td>800 m – 1000 m</td></tr>
         <tr><td>Vitesse (R)</td><td>${fmtPace(P.R)}</td><td>200 – 400 m</td></tr>
       </table>
-      <h3>Temps estimés</h3>
+      <h3>Temps possibles selon ta forme actuelle</h3>
+      <p class="small muted">Ce sont des estimations calculées, pas tes records. Elles supposent une préparation spécifique à chaque distance.</p>
       <div class="grid2">${preds.map(([l, d]) => `<div class="stat"><span>${l}</span><b>${fmtTime(predictTime(plan.vdot, d))}</b></div>`).join('')}</div>
     </section>`;
 }
@@ -236,24 +259,19 @@ function renderSettings() {
            <p class="small muted">🔒 La clé reste uniquement sur cet appareil et n'est envoyée qu'à intervals.icu. Elle donne accès à ton compte intervals.icu : ne la partage pas, et régénère-la si tu perds ton téléphone.</p>`}
     </section>
     <section class="card">
-      <h3>Objectif</h3>
-      <label>Course visée <select id="goal">${Object.entries(GOALS).map(([k, g]) => `<option value="${k}" ${profile.goal === k ? 'selected' : ''}>${g.label}</option>`).join('')}</select></label>
-      <label>Date de la course <input type="date" id="raceDate" value="${h(profile.raceDate)}"></label>
-      <p class="small muted">Sans date, le plan tourne en cycles de 4 semaines (3 de progression + 1 d'allègement).</p>
-      <fieldset><legend>Jours où tu peux courir</legend>
-        <div class="days">${DAY_NAMES.map((d, i) => `<label class="chip"><input type="checkbox" data-day="${i}" ${profile.days.includes(i) ? 'checked' : ''}>${d.slice(0, 3)}</label>`).join('')}</div>
-      </fieldset>
-      <label>Jour de la sortie longue <select id="longDay">${DAY_NAMES.map((d, i) => `<option value="${i}" ${Number(profile.longDay) === i ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
+      <h3>Mon profil</h3>
+      <ul class="small">
+        <li>Objectif : <b>${h(GOALS[profile.goal]?.label)}</b>${profile.raceDate ? ` le ${new Date(profile.raceDate + 'T00:00').toLocaleDateString('fr-FR')}` : ''}</li>
+        <li>Course : ${profile.days.map((d) => DAY_NAMES[d].slice(0, 3)).join(', ')} · sortie longue le ${DAY_NAMES[profile.longDay]?.toLowerCase()}</li>
+        <li>Volume habituel : ${profile.currentWeeklyKm ? h(profile.currentWeeklyKm) + ' km' : 'non renseigné'} · plus grosse semaine : ${profile.maxWeeklyKmEver ? h(profile.maxWeeklyKmEver) + ' km' : 'non renseignée'}</li>
+        <li>Autres sports : ${profile.otherSports.length ? profile.otherSports.map((o) => `${h(o.sport)} (${o.days.map((d) => DAY_NAMES[d].slice(0, 3)).join(', ')})`).join(' · ') : 'aucun'}</li>
+        <li>Progression : ${h(PROGRESSION[profile.progression]?.label || 'automatique')}</li>
+      </ul>
+      <button id="openWizard">📝 Refaire le questionnaire</button>
     </section>
     <section class="card">
-      <h3>Points de vigilance</h3>
-      <label class="check"><input type="checkbox" id="itb" ${profile.itb ? 'checked' : ''}> Syndrome de l'essuie-glace (bandelette ilio-tibiale)</label>
-      <label class="check"><input type="checkbox" id="sciatique" ${profile.sciatique ? 'checked' : ''}> Sciatique / lombaires</label>
-    </section>
-    <section class="card">
-      <h3>Réglages avancés</h3>
-      <label>VDOT manuel (laisse vide pour l'estimer depuis tes courses) <input id="vdotOverride" type="number" step="0.5" min="25" max="85" value="${h(profile.vdotOverride)}"></label>
-      <label>Volume minimum de départ (km/sem.) <input id="minWeeklyKm" type="number" min="5" max="100" value="${h(profile.minWeeklyKm)}"></label>
+      <h3>Réglage avancé</h3>
+      <label>VDOT manuel (prioritaire sur tes records et tes entraînements) <input id="vdotOverride" type="number" step="0.5" min="25" max="85" value="${h(profile.vdotOverride)}"></label>
     </section>
     <section class="card">
       <h3>Rappels</h3>
@@ -267,6 +285,7 @@ function renderSettings() {
 function render() {
   recompute();
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  if (wiz) { $('#main').innerHTML = renderWizard(wiz.draft, wiz.step, acts.items.length && !acts.demo ? metrics : null); return; }
   const views = { today: renderToday, week: renderWeek, exercises: renderExercises, stats: renderStats, settings: renderSettings };
   $('#main').innerHTML = !acts.items.length && tab !== 'settings' && tab !== 'exercises'
     ? `<section class="card"><h2>Bienvenue 👋</h2><p>Connecte ta montre Garmin (via intervals.icu) pour que le plan s'appuie sur tes vraies données, ou essaie avec des données de démo.</p><button data-go="settings">Configurer</button></section>`
@@ -285,7 +304,28 @@ document.addEventListener('click', async (e) => {
     ROUTINES[rid].ex.forEach((x) => (st[x] = !all));
     save('done', done); render(); return;
   }
+  if (t.classList.contains('o-del')) { t.closest('.other-row').remove(); return; }
   switch (t.id) {
+    case 'openWizard': wiz = { step: 0, draft: structuredClone(profile) }; render(); window.scrollTo(0, 0); return;
+    case 'wizCancel': wiz = null; render(); return;
+    case 'wizPrev': STEPS[wiz.step].read(wiz.draft); wiz.step--; render(); window.scrollTo(0, 0); return;
+    case 'addOther': {
+      const box = $('#others');
+      box.insertAdjacentHTML('beforeend', otherRow({}, box.children.length + Date.now() % 1000));
+      return;
+    }
+    case 'wizNext': {
+      const err = STEPS[wiz.step].validate?.();
+      if (err) return toast(err, true);
+      STEPS[wiz.step].read(wiz.draft);
+      if (wiz.step < STEPS.length - 1) { wiz.step++; render(); window.scrollTo(0, 0); return; }
+      profile = { ...wiz.draft, onboarded: true };
+      save('profile', profile);
+      wiz = null; tab = 'week'; location.hash = tab;
+      render(); window.scrollTo(0, 0);
+      toast('Plan recalculé selon tes réponses.');
+      return;
+    }
     case 'connect': {
       const apiKey = $('#apiKey').value.trim();
       if (!/^[A-Za-z0-9_-]{8,}$/.test(apiKey)) return toast('Clé API invalide : copie-la depuis intervals.icu.', true);
@@ -295,6 +335,7 @@ document.addEventListener('click', async (e) => {
         src.setConfig({ apiKey, athleteName });
         toast(`Connecté : ${athleteName}`);
         await doSync(true);
+        if (!profile.onboarded) { wiz = { step: 0, draft: structuredClone(profile) }; render(); }
       } catch (err) { toast(err.message, true); render(); }
       break;
     }
@@ -316,17 +357,20 @@ document.addEventListener('change', async (e) => {
     document.querySelectorAll('details').forEach((d) => { if (open.includes(d.querySelector('summary')?.textContent)) d.open = true; });
     return;
   }
+  if (t.closest('#wizard')) return; // les réponses sont lues à la fin de chaque étape
+  if (t.dataset.week) {
+    profile.weekModes = { ...(profile.weekModes || {}), [t.dataset.week]: t.value };
+    save('profile', profile);
+    toast(t.value === 'normale' ? 'Semaine normale.' : 'Semaine allégée : le plan est recalculé.');
+    render(); return;
+  }
   if (t.dataset.checkin) {
     const day = ymd(new Date());
     (checkins[day] ||= {})[t.dataset.checkin] = Number(t.value);
     save('checkins', checkins); render(); return;
   }
-  if (t.closest('.days')) {
-    profile.days = [...document.querySelectorAll('.days input:checked')].map((i) => Number(i.dataset.day));
-  } else if (['goal', 'raceDate', 'longDay', 'vdotOverride', 'minWeeklyKm', 'reminderTime'].includes(t.id)) {
-    profile[t.id] = t.id === 'longDay' ? Number(t.value) : t.value;
-  } else if (['itb', 'sciatique'].includes(t.id)) {
-    profile[t.id] = t.checked;
+  if (['vdotOverride', 'reminderTime'].includes(t.id)) {
+    profile[t.id] = t.value;
   } else if (t.id === 'notifications') {
     if (t.checked) {
       const perm = await Notification.requestPermission();
@@ -338,6 +382,8 @@ document.addEventListener('change', async (e) => {
   toast('Plan mis à jour.');
   render();
 });
+
+document.addEventListener('submit', (e) => e.preventDefault());
 
 document.addEventListener('input', (e) => {
   if (e.target.dataset.checkin) e.target.previousElementSibling.textContent = e.target.value;
