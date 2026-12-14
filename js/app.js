@@ -376,6 +376,19 @@ function render() {
     : views[tab]();
 }
 
+/** Met à jour le compteur et l'état d'une routine après une coche, sans la refermer. */
+function refreshRoutine(box, day, rid) {
+  if (!box) return;
+  const exs = routineEx(rid, profile);
+  const st = done[day]?.[rid] || {};
+  const n = exs.filter((e) => st[e]).length;
+  const complete = n === exs.length;
+  box.querySelector('.progress').textContent = `${n}/${exs.length}`;
+  box.classList.toggle('complete', complete);
+  const btn = box.querySelector('[data-all]');
+  if (btn) btn.textContent = complete ? 'Tout décocher' : 'Tout cocher';
+}
+
 // ---------- Événements ----------
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('button');
@@ -387,7 +400,11 @@ document.addEventListener('click', async (e) => {
     const exs = routineEx(rid, profile);
     const all = exs.every((x) => st[x]);
     exs.forEach((x) => (st[x] = !all));
-    save('done', done); render(); return;
+    save('done', done);
+    const box = t.closest('.routine');
+    box.querySelectorAll('input[data-ex]').forEach((i) => (i.checked = !all));
+    refreshRoutine(box, day, rid);
+    return;
   }
   if (t.dataset.feel) {
     const [date, n] = t.dataset.feel.split('|');
@@ -447,9 +464,7 @@ document.addEventListener('change', async (e) => {
     const st = (done[t.dataset.day] ||= {})[t.dataset.routine] ||= {};
     st[t.dataset.ex] = t.checked;
     save('done', done);
-    const open = [...document.querySelectorAll('details[open]')].map((d) => d.querySelector('summary')?.textContent);
-    render();
-    document.querySelectorAll('details').forEach((d) => { if (open.includes(d.querySelector('summary')?.textContent)) d.open = true; });
+    refreshRoutine(t.closest('.routine'), t.dataset.day, t.dataset.routine); // mise à jour sur place, sans tout redessiner
     return;
   }
   if (t.closest('#wizard')) return; // les réponses sont lues à la fin de chaque étape
