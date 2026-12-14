@@ -30,11 +30,13 @@ export const STEPS = [
       <label>Combien de km cours-tu par semaine en ce moment, en moyenne ? <input type="number" id="currentWeeklyKm" min="0" max="200" inputmode="numeric" value="${h(p.currentWeeklyKm)}" placeholder="ex. 18"></label>
       <label>Ta plus grosse semaine de course, toutes périodes confondues (km) ? <input type="number" id="maxWeeklyKmEver" min="0" max="250" inputmode="numeric" value="${h(p.maxWeeklyKmEver)}" placeholder="ex. 25"></label>
       <label>Ta plus longue sortie de ces 2 derniers mois (km) ? <input type="number" id="longestRecentKm" min="0" max="60" inputmode="decimal" value="${h(p.longestRecentKm)}" placeholder="ex. 10"></label>
+      <label>Ta FC max en bpm (facultatif) <input type="number" id="hrMax" min="120" max="230" inputmode="numeric" value="${h(p.hrMax)}" placeholder="ex. 192"></label>
+      <p class="small muted">Elle sert à te donner des zones cardiaques en bpm. Mets celle de ta montre (Garmin Connect → Paramètres utilisateur → Zones de fréquence cardiaque) ou celle d'un test. Sinon, l'appli prend celle d'intervals.icu si elle existe.</p>
       <p>Depuis quand cours-tu régulièrement ?</p>
       ${radio('runningYears', p.runningYears, [['<1', 'Moins d\'un an'], ['1-3', '1 à 3 ans'], ['3+', 'Plus de 3 ans']])}`,
     read: (p) => {
       p.currentWeeklyKm = val('currentWeeklyKm'); p.maxWeeklyKmEver = val('maxWeeklyKmEver');
-      p.longestRecentKm = val('longestRecentKm'); p.runningYears = checkedRadio('runningYears') || '';
+      p.longestRecentKm = val('longestRecentKm'); p.hrMax = val('hrMax'); p.runningYears = checkedRadio('runningYears') || '';
     },
   },
   {

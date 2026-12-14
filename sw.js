@@ -1,6 +1,6 @@
 // Service worker : fonctionnement hors ligne et notifications.
-const CACHE = 'coach-v4';
-const ASSETS = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plan.js', 'js/vdot.js', 'js/intervals.js', 'js/demo.js', 'js/wizard.js', 'js/feedback.js', 'js/exercises.js', 'js/ics.js', 'icon.svg', 'manifest.webmanifest'];
+const CACHE = 'coach-v5';
+const ASSETS = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plan.js', 'js/vdot.js', 'js/intervals.js', 'js/demo.js', 'js/wizard.js', 'js/feedback.js', 'js/details.js', 'js/exercises.js', 'js/ics.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));

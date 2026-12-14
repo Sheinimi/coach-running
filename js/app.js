@@ -2,6 +2,7 @@ import * as src from './intervals.js';
 import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODES, PROGRESSION } from './plan.js';
 import { STEPS, renderWizard, otherRow } from './wizard.js';
 import { sessionFeedback, FEELINGS } from './feedback.js';
+import { sessionDetail } from './details.js';
 import { EXERCISES, ROUTINES } from './exercises.js';
 import { fmtPace, fmtTime, predictTime } from './vdot.js';
 import { planToIcs, downloadIcs } from './ics.js';
@@ -103,11 +104,31 @@ function sessionCard(day, big = false) {
         <span class="badge">${h(s.title)}</span>
         ${s.km ? `<span class="km">${s.km} km</span>` : ''}
       </div>
-      ${big ? `<p>${h(s.desc)}</p>` : ''}
+      ${big ? `<p>${h(s.desc)}</p>${detailBlock(s)}` : ''}
       ${day.others?.length ? `<div class="others">${day.others.map((o) => `<span class="other ${o.intensity}">${h(o.sport)} · ${INT_TXT[o.intensity] || ''}</span>`).join('')}</div>` : ''}
       ${othersDoneOn(day.ymd).length ? `<div class="strava-done">✔ ${othersDoneOn(day.ymd).map((a) => `${h(sportLabel(a.type))} ${Math.round((a.moving_time || 0) / 60)} min`).join(', ')}</div>` : ''}
       ${runs.length ? `<div class="strava-done">${(() => { const fb = feedbackFor(day.ymd, s); return fb ? `<span class="score small ${fb.score >= 8 ? 'good' : fb.score >= 5 ? 'mid' : 'low'}">${fb.score}/10</span> ` : ''; })()}✔ Fait : ${doneKm.toFixed(1)} km · ${runs.map((r) => `${h(r.name)} (${fmtPace(r.moving_time / (r.distance / 1000))}/km)`).join(', ')}</div>` : ''}
     </div>`;
+}
+
+const hrMax = () => Number(profile.hrMax) || src.getConfig().hrMax || null;
+
+function detailBlock(s) {
+  const d = sessionDetail(s, plan.paces, hrMax(), profile);
+  if (!d) return '';
+  return `<details class="fiche"><summary>📋 Fiche détaillée · ≈ ${d.total} min</summary>
+    <div class="steps-list">${d.steps.map((x) => `
+      <div class="st">
+        <div class="st-head"><b>${h(x.name)}</b><span>${h(x.what)}</span></div>
+        ${x.pace ? `<div>🏃 ${h(x.pace)}</div>` : ''}
+        ${x.hr && x.hr !== '–' ? `<div>❤️ ${h(x.hr)}</div>` : ''}
+        ${x.rpe ? `<div>💬 Effort ${h(x.rpe)} · ${h(x.feel)}</div>` : ''}
+        ${x.note ? `<div class="muted">${h(x.note)}</div>` : ''}
+      </div>`).join('')}</div>
+    ${d.terrain.length ? `<p><b>⛰️ Terrain</b><br>${d.terrain.map(h).join('<br>')}</p>` : ''}
+    ${d.watch.length ? `<p><b>⌚ Montre</b><br>${d.watch.map(h).join('<br>')}</p>` : ''}
+    ${!hrMax() ? '<p class="small muted">Indique ta FC max dans le questionnaire pour avoir les zones en bpm.</p>' : ''}
+  </details>`;
 }
 
 function routineBlock(day, rid) {
@@ -211,7 +232,7 @@ function renderWeek() {
         <div class="dayrow ${d.ymd === today ? 'today' : ''} ${d.ymd < today ? 'past' : ''}">
           <div class="dname">${DAY_NAMES[(d.date.getDay() + 6) % 7].slice(0, 3)} ${d.date.getDate()}</div>
           <div class="dbody">
-            <details><summary>${sessionCard(d)}</summary><p class="small">${h(d.session.desc)}</p>${d.ymd <= today ? feedbackCard(d.ymd, d.session) : ''}</details>
+            <details><summary>${sessionCard(d)}</summary><p class="small">${h(d.session.desc)}</p>${detailBlock(d.session)}${d.ymd <= today ? feedbackCard(d.ymd, d.session) : ''}</details>
             <div class="small muted">${d.routines.map((r) => `${ROUTINES[r].icon} ${ROUTINES[r].name}`).join(' · ')}</div>
           </div>
         </div>`).join('')}
@@ -388,8 +409,8 @@ document.addEventListener('click', async (e) => {
       if (!/^[A-Za-z0-9_-]{8,}$/.test(apiKey)) return toast('Clé API invalide : copie-la depuis intervals.icu.', true);
       t.disabled = true; t.textContent = 'Test en cours…';
       try {
-        const athleteName = await src.testKey(apiKey);
-        src.setConfig({ apiKey, athleteName });
+        const { name: athleteName, hrMax } = await src.testKey(apiKey);
+        src.setConfig({ apiKey, athleteName, hrMax });
         toast(`Connecté : ${athleteName}`);
         await doSync(true);
         if (!profile.onboarded) { wiz = { step: 0, draft: structuredClone(profile) }; render(); }
@@ -399,7 +420,7 @@ document.addEventListener('click', async (e) => {
     case 'demo': src.setCachedActivities(src.demoActivities()); tab = 'today'; render(); toast('Données de démo chargées.'); break;
     case 'sync': await doSync(true); break;
     case 'disconnect': if (confirm('Déconnecter et effacer la clé de cet appareil ?')) { src.disconnect(); render(); } break;
-    case 'ics': downloadIcs(planToIcs(plan, profile.reminderTime)); break;
+    case 'ics': downloadIcs(planToIcs(plan, profile.reminderTime, hrMax(), profile)); break;
   }
 });
 

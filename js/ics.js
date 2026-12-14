@@ -1,5 +1,6 @@
 // Export du plan au format iCalendar (.ics) avec rappels, à importer dans Google Agenda / Apple Calendrier.
 import { ROUTINES } from './exercises.js';
+import { sessionDetail, detailText } from './details.js';
 
 const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
 const fold = (line) => {
@@ -9,7 +10,7 @@ const fold = (line) => {
   return out.join('\r\n');
 };
 
-export function planToIcs(plan, reminderTime = '07:30') {
+export function planToIcs(plan, reminderTime = '07:30', hrMax = null, profile = {}) {
   const [hh, mm] = reminderTime.split(':');
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Coach Running//FR', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Coach Running'];
@@ -23,7 +24,7 @@ export function planToIcs(plan, reminderTime = '07:30') {
       const summary = s.type === 'rest'
         ? `Renfo : ${routines.map((r) => r.name).join(' + ')}`
         : `🏃 ${s.title}${s.km ? ` ${s.km} km` : ''}${routines.length ? ' + renfo' : ''}`;
-      const desc = [s.desc, '', ...routines.map((r) => `${r.icon} ${r.name} (${r.duration})`)].join('\n');
+      const desc = [s.desc, detailText(sessionDetail(s, plan.paces, hrMax, profile)), '', ...routines.map((r) => `${r.icon} ${r.name} (${r.duration})`)].join('\n');
       const d = day.ymd.replace(/-/g, '');
       lines.push(
         'BEGIN:VEVENT',

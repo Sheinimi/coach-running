@@ -40,7 +40,14 @@ async function get(path, apiKey = getConfig().apiKey) {
 /** Vérifie la clé et renvoie le nom de l'athlète. */
 export async function testKey(apiKey) {
   const a = await get('/athlete/0', apiKey);
-  return [a.firstname, a.lastname].filter(Boolean).join(' ') || a.name || 'athlète';
+  return { name: [a.firstname, a.lastname].filter(Boolean).join(' ') || a.name || 'athlète', hrMax: runHrMax(a) };
+}
+
+/** FC max course renseignée dans intervals.icu (réglages du sport « Run »), si disponible. */
+function runHrMax(a) {
+  const ss = (a.sportSettings || []).find((x) => (x.types || []).includes('Run')) || (a.sportSettings || [])[0];
+  const v = Number(ss?.max_hr || a.max_hr || a.icu_max_hr);
+  return v > 120 && v < 230 ? v : null;
 }
 
 const day = (d) => d.toISOString().slice(0, 10);
@@ -60,6 +67,10 @@ export async function sync() {
   const oldest = new Date(Date.now() - 120 * 86400e3);
   const list = await get(`/athlete/0/activities?oldest=${day(oldest)}&newest=${day(newest)}`);
   const items = list.filter((a) => a.start_date_local && a.type && (a.moving_time || a.elapsed_time)).map(slim);
+  try {
+    const ath = await get('/athlete/0');
+    setConfig({ ...getConfig(), hrMax: runHrMax(ath) });
+  } catch { /* FC max facultative */ }
   const v = { items, syncedAt: Date.now(), demo: false };
   setCachedActivities(v);
   return v;
