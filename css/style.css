@@ -203,3 +203,6 @@ nav button.active { color: var(--accent); }
 .raw table { font-size: .78rem; margin-top: 6px; }
 .raw th, .raw td { padding: 3px 2px; }
 .raw tr.used td { font-weight: 700; }
+.lvl { display: inline-block; margin: 4px 0; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: .78rem; font-weight: 600; }
+.howto ol, .howto ul, .exo ol, .exo ul { margin: 4px 0; padding-left: 20px; }
+.howto .row button, .exo .row button { margin: 6px 0 0; }

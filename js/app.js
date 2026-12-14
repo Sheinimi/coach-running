@@ -3,7 +3,7 @@ import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODE
 import { STEPS, renderWizard, otherRow } from './wizard.js';
 import { sessionFeedback, FEELINGS } from './feedback.js';
 import { sessionDetail } from './details.js';
-import { EXERCISES, ROUTINES, routineEx, SCIATIQUE_AVOID } from './exercises.js';
+import { EXERCISES, ROUTINES, routineEx, SCIATIQUE_AVOID, variant, LEVELS } from './exercises.js';
 import { fmtPace, fmtTime, predictTime } from './vdot.js';
 import { planToIcs, downloadIcs } from './ics.js';
 
@@ -21,6 +21,7 @@ let profile = { ...DEFAULT_PROFILE, ...load('profile', {}) };
 let checkins = load('checkins', {});
 let done = load('done', {});
 let feelings = load('feelings', {});
+let exLevels = load('exLevels', {}); // niveau choisi par exercice : -1 facile, 0 normal, 1 plus dur
 let planSnap = load('planSnap', {}); // séance prévue, figée le jour même, pour juger après coup
 let tab = location.hash.slice(1) || 'today';
 let plan, metrics, acts;
@@ -75,7 +76,7 @@ function feedbackCard(date, fallback, title = 'Retour sur ta séance') {
     <p><b>${h(fb.verdict)}</b></p>
     <ul class="fb">${fb.good.map((x) => `<li class="ok">✔ ${h(x)}</li>`).join('')}${fb.warn.map((x) => `<li class="ko">⚠️ ${h(x)}</li>`).join('')}</ul>
     ${fb.advice.length ? `<div class="advice">${fb.advice.map((x) => `<p>💡 ${h(x)}</p>`).join('')}</div>` : ''}
-    ${fb.raw?.length ? `<details class="raw"><summary>Données des tours (${fb.raw.length})</summary>
+    ${fb.raw?.length ? `<details class="raw" data-k="raw:${date}"><summary>Données des tours (${fb.raw.length})</summary>
       <table><tr><th></th><th>Durée</th><th>Dist.</th><th>Allure</th><th>D+</th><th>FC</th><th>Type</th></tr>
       ${fb.raw.map((x) => `<tr class="${fb.used.includes(x) ? 'used' : ''}"><td>${fb.used.includes(x) ? '🔥' : ''}</td><td>${Math.round(x.time)} s</td><td>${Math.round(x.dist)} m</td><td>${x.speed ? fmtPace(1000 / x.speed) : '–'}</td><td>${Math.round(x.elev || 0)}</td><td>${x.hr ? Math.round(x.hr) : '–'}</td><td>${h(x.type || '–')}</td></tr>`).join('')}
       </table><p class="small muted">🔥 = tours comptés comme efforts.</p></details>` : ''}
@@ -108,7 +109,7 @@ function sessionCard(day, big = false) {
         <span class="badge">${h(s.title)}</span>
         ${s.km ? `<span class="km">${s.km} km</span>` : ''}
       </div>
-      ${big ? `<p>${h(s.desc)}</p>${detailBlock(s)}` : ''}
+      ${big ? `<p>${h(s.desc)}</p>${detailBlock(s, 'today:' + day.ymd)}` : ''}
       ${day.others?.length ? `<div class="others">${day.others.map((o) => `<span class="other ${o.intensity}">${h(o.sport)} · ${INT_TXT[o.intensity] || ''}</span>`).join('')}</div>` : ''}
       ${othersDoneOn(day.ymd).length ? `<div class="strava-done">✔ ${othersDoneOn(day.ymd).map((a) => `${h(sportLabel(a.type))} ${Math.round((a.moving_time || 0) / 60)} min`).join(', ')}</div>` : ''}
       ${runs.length ? `<div class="strava-done">${(() => { const fb = feedbackFor(day.ymd, s); return fb ? `<span class="score small ${fb.score >= 8 ? 'good' : fb.score >= 5 ? 'mid' : 'low'}">${fb.score}/10</span> ` : ''; })()}✔ Fait : ${doneKm.toFixed(1)} km · ${runs.map((r) => `${h(r.name)} (${fmtPace(r.moving_time / (r.distance / 1000))}/km)`).join(', ')}</div>` : ''}
@@ -117,10 +118,10 @@ function sessionCard(day, big = false) {
 
 const hrMax = () => Number(profile.hrMax) || src.getConfig().hrMax || null;
 
-function detailBlock(s) {
+function detailBlock(s, key = '') {
   const d = sessionDetail(s, plan.paces, hrMax(), profile);
   if (!d) return '';
-  return `<details class="fiche"><summary>📋 Fiche détaillée · ≈ ${d.total} min</summary>
+  return `<details class="fiche" data-k="f:${key}"><summary>📋 Fiche détaillée · ≈ ${d.total} min</summary>
     <div class="steps-list">${d.steps.map((x) => `
       <div class="st">
         <div class="st-head"><b>${h(x.name)}</b><span>${h(x.what)}</span></div>
@@ -135,6 +136,30 @@ function detailBlock(s) {
   </details>`;
 }
 
+const exLevel = (e) => (e in exLevels ? exLevels[e] : profile.strengthLevel === 'intermediaire' ? 0 : -1);
+const exVar = (e) => variant(e, exLevel(e));
+
+/** Contenu détaillé d'un exercice : étapes, sensations, erreurs, vidéo, réglage du niveau. */
+function exoBody(e) {
+  const x = exVar(e);
+  const lvl = x.level;
+  const canEasier = lvl > -1 && (lvl === 1 || x.easy);
+  const canHarder = lvl < 1 && (lvl === -1 || x.hard);
+  return `
+    ${x.easy || x.hard ? `<p class="lvl">${LEVELS[lvl]}${lvl === -1 ? ' : on construit la base, c\'est très bien comme ça.' : ''}</p>` : ''}
+    <p>${h(x.how)}</p>
+    ${x.steps && lvl >= 0 ? `<ol class="small">${x.steps.map((st) => `<li>${h(st)}</li>`).join('')}</ol>` : ''}
+    ${x.feel ? `<p class="small">🎯 <b>Tu dois sentir :</b> ${h(x.feel)}</p>` : ''}
+    ${x.notFeel ? `<p class="small">🚫 <b>Si tu sens plutôt :</b> ${h(x.notFeel)}</p>` : ''}
+    ${x.mistakes?.length ? `<p class="small"><b>Erreurs fréquentes :</b></p><ul class="small">${x.mistakes.map((m) => `<li>${h(m)}</li>`).join('')}</ul>` : ''}
+    ${x.tip ? `<p class="tip">💡 ${h(x.tip)}</p>` : ''}
+    ${x.video ? `<p class="small"><a href="https://www.youtube.com/results?search_query=${encodeURIComponent(x.video)}" target="_blank" rel="noopener noreferrer">🎥 Voir des vidéos de démonstration</a> <span class="muted">(recherche YouTube)</span></p>` : ''}
+    ${canEasier || canHarder ? `<div class="row">
+      ${canEasier ? `<button class="ghost small" data-lvl="${e}|-1">😣 Trop dur / mal placé</button>` : ''}
+      ${canHarder ? `<button class="ghost small" data-lvl="${e}|1">😴 Trop facile</button>` : ''}
+    </div>` : ''}`;
+}
+
 function routineBlock(day, rid) {
   const r = ROUTINES[rid];
   const exs = routineEx(rid, profile);
@@ -142,7 +167,7 @@ function routineBlock(day, rid) {
   const n = exs.filter((e) => state[e]).length;
   const complete = n === exs.length;
   return `
-    <details class="routine ${complete ? 'complete' : ''}">
+    <details class="routine ${complete ? 'complete' : ''}" data-k="r:${day.ymd}:${rid}">
       <summary>
         <span>${r.icon} ${h(r.name)} <small>${r.duration}</small></span>
         <span class="progress">${n}/${exs.length}</span>
@@ -150,13 +175,13 @@ function routineBlock(day, rid) {
       <p class="when">🕒 ${h(r.when)}</p>
       <ul class="exlist">
         ${exs.map((e) => {
-          const x = EXERCISES[e];
+          const x = exVar(e);
           return `<li>
             <label class="check">
               <input type="checkbox" data-day="${day.ymd}" data-routine="${rid}" data-ex="${e}" ${state[e] ? 'checked' : ''}>
               <span><b>${h(x.name)}</b> <em>${h(x.dose)}</em></span>
             </label>
-            <details class="howto"><summary>Comment faire</summary><p>${h(x.how)}</p><p class="tip">💡 ${h(x.tip)}</p></details>
+            <details class="howto" data-k="h:${day.ymd}:${rid}:${e}"><summary>Comment faire</summary>${exoBody(e)}</details>
           </li>`;
         }).join('')}
       </ul>
@@ -227,7 +252,7 @@ function renderWeek() {
   return `${statusBanner()}` + plan.weeks.map((w, i) => {
     const doneKm = w.days.reduce((s, d) => s + runsOn(d.ymd).reduce((t, r) => t + r.distance / 1000, 0), 0);
     return `
-    <details class="card week" ${i < 2 ? 'open' : ''}>
+    <details class="card week" data-k="wk:${ymd(w.start)}" ${i < 2 ? 'open' : ''}>
       <summary>
         <div><b>Semaine du ${w.start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</b>
         <div class="small muted">${h(PHASE_TXT[w.phase])}${w.deload ? ' · semaine d\'allègement' : ''}</div></div>
@@ -238,7 +263,7 @@ function renderWeek() {
         <div class="dayrow ${d.ymd === today ? 'today' : ''} ${d.ymd < today ? 'past' : ''}">
           <div class="dname">${DAY_NAMES[(d.date.getDay() + 6) % 7].slice(0, 3)} ${d.date.getDate()}</div>
           <div class="dbody">
-            <details><summary>${sessionCard(d)}</summary><p class="small">${h(d.session.desc)}</p>${detailBlock(d.session)}${d.ymd <= today ? feedbackCard(d.ymd, d.session) : ''}</details>
+            <details data-k="d:${d.ymd}"><summary>${sessionCard(d)}</summary><p class="small">${h(d.session.desc)}</p>${detailBlock(d.session, 'plan:' + d.ymd)}${d.ymd <= today ? feedbackCard(d.ymd, d.session) : ''}</details>
             <div class="small muted">${d.routines.map((r) => `${ROUTINES[r].icon} ${ROUTINES[r].name}`).join(' · ')}</div>
           </div>
         </div>`).join('')}
@@ -255,10 +280,10 @@ function renderExercises() {
   const used = new Set(Object.values(ROUTINES).flatMap((r) => r.ex));
   const extra = Object.keys(EXERCISES).filter((e) => !used.has(e));
   const list = (ids) => ids.map((e) => {
-    const x = EXERCISES[e];
+    const x = exVar(e);
     const avoided = (x.avoid || []).some((k) => profile[k]);
-    return `<details class="exo ${avoided ? 'avoided' : ''}"><summary><b>${h(x.name)}</b> <em>${h(x.dose)}</em>${avoided ? ' ⛔' : x.caution ? ' ⚠️' : ''}</summary>
-      ${avoided ? `<p class="ko">⛔ ${h(x.avoidWhy)}</p>` : ''}<p>${h(x.how)}</p><p class="tip">💡 ${h(x.tip)}</p></details>`;
+    return `<details class="exo ${avoided ? 'avoided' : ''}" data-k="x:${e}"><summary><b>${h(x.name)}</b> <em>${h(x.dose)}</em>${avoided ? ' ⛔' : x.caution ? ' ⚠️' : ''}</summary>
+      ${avoided ? `<p class="ko">⛔ ${h(x.avoidWhy)}</p>` : ''}${exoBody(e)}</details>`;
   }).join('');
   return `
     <div class="banner info small">Exercices de prévention classiques, à faire sans douleur. ⚠️ = à adapter selon tes symptômes. En cas de douleur qui descend dans la jambe, d'engourdissement ou de faiblesse, fais valider le programme par un kiné.</div>
@@ -366,7 +391,26 @@ function renderSettings() {
     </section>`;
 }
 
+// Mémorise les blocs ouverts/fermés pour les retrouver après un rafraîchissement ou un retour dans l'appli.
+let uiOpen = load('uiOpen', {});
+document.addEventListener('toggle', (e) => {
+  const k = e.target.dataset?.k;
+  if (!k) return;
+  uiOpen[k] = e.target.open;
+  const keys = Object.keys(uiOpen);
+  if (keys.length > 300) keys.slice(0, keys.length - 300).forEach((x) => delete uiOpen[x]);
+  save('uiOpen', uiOpen);
+}, true);
+
 function render() {
+  const keepScroll = render.sameTab === tab ? window.scrollY : null;
+  render.sameTab = tab;
+  _render();
+  document.querySelectorAll('details[data-k]').forEach((d) => { if (d.dataset.k in uiOpen) d.open = uiOpen[d.dataset.k]; });
+  if (keepScroll !== null) window.scrollTo(0, keepScroll);
+}
+
+function _render() {
   recompute();
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   if (wiz) { $('#main').innerHTML = renderWizard(wiz.draft, wiz.step, acts.items.length && !acts.demo ? metrics : null); return; }
@@ -414,6 +458,14 @@ document.addEventListener('click', async (e) => {
     const open = [...document.querySelectorAll('details[open]')].map((d) => d.querySelector('summary')?.textContent);
     render();
     document.querySelectorAll('details').forEach((d) => { if (open.includes(d.querySelector('summary')?.textContent)) d.open = true; });
+    return;
+  }
+  if (t.dataset.lvl) {
+    const [e, d] = t.dataset.lvl.split('|');
+    exLevels[e] = Math.max(-1, Math.min(1, exLevel(e) + Number(d)));
+    save('exLevels', exLevels);
+    render();
+    toast(`${EXERCISES[e].name} : ${LEVELS[exLevels[e]].toLowerCase()}.`);
     return;
   }
   if (t.classList.contains('o-del')) { t.closest('.other-row').remove(); return; }

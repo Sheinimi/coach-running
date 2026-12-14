@@ -242,3 +242,185 @@ export const SCIATIQUE_AVOID = [
   'Les flexions du dos répétées ou chargées : crunchs, sit-ups, soulevé de terre lourd, surtout le matin.',
   'Tout exercice qui fait descendre la douleur plus bas dans la jambe : stop immédiat. Une douleur qui remonte vers le bas du dos est au contraire plutôt bon signe.',
 ];
+
+// ---------------------------------------------------------------------------
+// Guide détaillé : où sentir l'effort, erreurs fréquentes, version facile / plus dure,
+// recherche vidéo. « easy » est proposé par défaut si tu te déclares débutant en renfo.
+const GUIDE = {
+  clamshell: {
+    feel: 'Sur le côté et l\'arrière de la fesse du dessus.',
+    notFeel: 'Devant la hanche ou dans le bas du dos : tu fais basculer le bassin.',
+    mistakes: ['Le bassin roule vers l\'arrière quand le genou s\'ouvre.', 'Ouvrir trop grand : un petit mouvement suffit.'],
+    easy: { dose: '2 × 10 par côté', how: 'Sans élastique, dos contre un mur pour sentir si le bassin bouge.' },
+    hard: { dose: '3 × 20 par côté', how: 'Élastique plus résistant et 3 s de pause genou ouvert.' },
+    video: 'clamshell exercice moyen fessier',
+  },
+  abduction_couche: {
+    feel: 'Sur le côté de la hanche, juste sous l\'os du bassin.',
+    notFeel: 'Devant de la hanche : ta jambe part vers l\'avant, ramène-la dans l\'axe du corps ou légèrement derrière.',
+    mistakes: ['Lever trop haut (au-delà de 30-40°).', 'Rouler le bassin vers l\'arrière.'],
+    easy: { dose: '2 × 8 par côté', how: 'Petite amplitude (20 cm), dos contre un mur pour garder l\'alignement.' },
+    hard: { dose: '3 × 15 par côté', how: 'Avec un élastique aux chevilles ou un lest léger.' },
+    video: 'abduction hanche allongé sur le côté',
+  },
+  planche_laterale_abd: {
+    feel: 'Sur le côté du tronc et dans les deux fesses.',
+    notFeel: 'Douleur dans l\'épaule d\'appui : coude bien sous l\'épaule, ou passe à la version facile.',
+    mistakes: ['Les hanches s\'affaissent ou les fesses partent en arrière.'],
+    easy: { name: 'Planche latérale sur les genoux', dose: '3 × 15 s par côté', how: 'Genoux fléchis au sol, sans lever la jambe : tiens juste la position, corps aligné des genoux à la tête.' },
+    hard: { dose: '3 × 12 levées par côté', how: 'Jambes tendues, levées lentes.' },
+    video: 'planche latérale abduction jambe',
+  },
+  pont_unilateral: {
+    feel: 'Dans la fesse de la jambe d\'appui (un peu à l\'arrière de la cuisse, c\'est normal).',
+    notFeel: 'Bas du dos (tu cambres : serre les abdos) ou crampe à l\'arrière de la cuisse (rapproche le talon des fesses).',
+    mistakes: ['Cambrer en haut au lieu de serrer les fesses.', 'Le bassin penche du côté de la jambe levée.'],
+    easy: { name: 'Pont fessier deux jambes', dose: '2 × 12', how: 'Les deux pieds au sol, monte en serrant les fesses, 2 s en haut.' },
+    hard: { dose: '3 × 12 par côté', how: 'Pied d\'appui sur une marche ou 5 s de pause en haut.' },
+    video: 'pont fessier unipodal',
+  },
+  monster_walk: {
+    feel: 'Sur le côté des fesses, qui chauffe vite.',
+    notFeel: 'Dans les genoux : garde-les au-dessus des pieds.',
+    mistakes: ['Se redresser au fil des pas.', 'Laisser l\'élastique se détendre.'],
+    easy: { dose: '2 × 8 pas dans chaque sens', how: 'Élastique au-dessus des genoux (plus facile qu\'aux chevilles), demi-flexion légère.' },
+    hard: { dose: '3 × 15 pas dans chaque sens', how: 'Élastique aux pieds et position plus basse.' },
+    video: 'monster walk élastique',
+  },
+  hip_hike: {
+    feel: 'Dans la fesse de la jambe d\'appui (côté hanche).',
+    notFeel: 'Dans le bas du dos ou la jambe dans le vide : c\'est la hanche d\'appui qui travaille.',
+    mistakes: ['Plier le genou d\'appui.', 'Se pencher sur le côté avec le buste.'],
+    easy: { dose: '2 × 8 par côté', how: 'Au sol, à côté d\'un mur pour l\'équilibre, petit mouvement.' },
+    hard: { dose: '3 × 15 par côté', how: 'Sans appui, 2 s de pause bassin haut.' },
+    video: 'hip hike exercice marche',
+  },
+  step_down: {
+    feel: 'Dans la cuisse (devant) et la fesse de la jambe d\'appui.',
+    notFeel: 'Douleur devant le genou : prends une marche plus basse.',
+    mistakes: ['Le genou rentre vers l\'intérieur.', 'Se laisser tomber au lieu de descendre lentement.'],
+    easy: { dose: '2 × 6 par côté', how: 'Marche basse (10 cm), une main au mur.' },
+    hard: { dose: '3 × 12 par côté', how: 'Marche plus haute, descente en 3 s.' },
+    video: 'step down exercice genou',
+  },
+  squat_bulgare: {
+    feel: 'Cuisse avant et fesse de la jambe avant.',
+    notFeel: 'Genou douloureux ou dos : réduis l\'amplitude.',
+    mistakes: ['Pied avant trop près de la chaise.', 'Buste qui s\'effondre vers l\'avant.'],
+    easy: { name: 'Fente statique', dose: '2 × 6 par côté', how: 'Pieds au sol en position de fente, une main au mur, descends et remonte sans bouger les pieds.' },
+    hard: { dose: '3 × 10 par côté', how: 'Avec un haltère ou un sac lesté dans chaque main.' },
+    video: 'squat bulgare débutant',
+  },
+  glissement_sciatique: {
+    feel: 'Un léger mouvement ou tiraillement fugace derrière la jambe, qui disparaît dès que tu relâches.',
+    notFeel: 'Douleur qui persiste, fourmillements qui augmentent : stop.',
+    mistakes: ['Tenir la position : il faut un va-et-vient continu.', 'Aller jusqu\'à la douleur.'],
+    easy: { dose: '1 × 8 par côté', how: 'Bouge seulement la jambe (tends, plie), la tête reste neutre.' },
+    video: 'glissement neural nerf sciatique assis',
+  },
+  chat_vache: {
+    feel: 'Le dos qui bouge doucement, vertèbre par vertèbre. Agréable.',
+    notFeel: 'Douleur en fin de mouvement : réduis l\'amplitude.',
+    mistakes: ['Aller vite ou forcer en position creusée.'],
+    easy: { dose: '6 cycles', how: 'Petite amplitude, au rythme de la respiration.' },
+    video: 'chat vache mobilité dos',
+  },
+  curl_up_mcgill: {
+    feel: 'Une tension des abdos, devant, sous les côtes. Il n\'y a presque pas de mouvement.',
+    notFeel: 'Dans la nuque : c\'est le signe que tu tires avec la tête. Les étapes ci-dessus l\'évitent.',
+    mistakes: [
+      'Plier le cou (menton vers la poitrine) : la tête doit rester dans l\'alignement, comme posée sur une balance.',
+      'Monter trop haut : 1 à 2 cm suffisent, c\'est la poitrine qui décolle, la tête suit.',
+      'Oublier de contracter les abdos avant de monter.',
+    ],
+    steps: [
+      'Avant de bouger, serre les abdos comme si quelqu\'un allait te pousser le ventre (sans rentrer le ventre).',
+      'Colle la langue au palais et fixe un point au plafond : ça bloque la nuque.',
+      'Décolle la poitrine de 1-2 cm, la tête et la nuque montent avec, d\'un bloc. Respire doucement pendant 10 s.',
+    ],
+    easy: { name: 'Gainage abdominal allongé', dose: '2 séries de 4 × 8 s', how: 'Même position, mais la tête reste au sol : contracte seulement les abdos 8 s en respirant. Quand c\'est facile, décolle juste la tête de 1 cm.' },
+    hard: { dose: '3 séries de 6 × 10 s', how: 'Coudes décollés du sol pendant le maintien, et grande inspiration en position.' },
+    video: 'curl up McGill',
+  },
+  bird_dog: {
+    feel: 'Dans la fesse de la jambe tendue et le long du dos, sans douleur.',
+    notFeel: 'Bas du dos qui se creuse : lève moins haut.',
+    mistakes: ['Lever la jambe au-dessus de l\'horizontale.', 'Le bassin tourne vers le côté de la jambe levée.'],
+    easy: { dose: '2 × 6 par côté', how: 'Seulement la jambe (les deux mains au sol), puis seulement le bras.' },
+    hard: { dose: '3 × 10 par côté', how: 'Entre deux maintiens, ramène coude et genou sous le ventre sans les poser.' },
+    video: 'bird dog exercice McGill',
+  },
+  planche_laterale_mcgill: {
+    feel: 'Sur le côté du tronc (obliques).',
+    notFeel: 'Dans l\'épaule : coude bien sous l\'épaule.',
+    mistakes: ['Les hanches tombent.'],
+    easy: { dose: '3 × 4 maintiens de 8 s par côté', how: 'Genoux fléchis au sol.' },
+    hard: { dose: '3 × 30 s par côté', how: 'Jambes tendues, pieds l\'un devant l\'autre.' },
+    video: 'planche latérale genoux McGill',
+  },
+  dead_bug: {
+    feel: 'Les abdos, surtout en bas du ventre.',
+    notFeel: 'Le bas du dos qui décolle du sol : réduis l\'amplitude.',
+    mistakes: ['Aller vite.', 'Bloquer la respiration.'],
+    easy: { dose: '2 × 6 par côté', how: 'Bras au sol : descends seulement un talon vers le sol, genou plié, puis remonte.' },
+    hard: { dose: '3 × 10 par côté', how: 'Bras et jambe opposés tendus, très lentement (3 s).' },
+    video: 'dead bug exercice débutant',
+  },
+  piriforme: {
+    feel: 'Un étirement dans la fesse.',
+    notFeel: 'Douleur qui descend dans la jambe : réduis ou arrête.',
+    mistakes: ['Tirer fort sur la jambe.'],
+    video: 'étirement piriforme allongé',
+  },
+  mollets_excentriques: {
+    feel: 'Dans le mollet.',
+    notFeel: 'Dans le tendon d\'Achille en douleur vive : réduis l\'amplitude.',
+    mistakes: ['Descendre vite.'],
+    easy: { dose: '2 × 12', how: 'Les deux pieds, au sol, une main au mur.' },
+    hard: { dose: '3 × 15 par côté', how: 'Avec un sac à dos lesté.' },
+    video: 'mollets excentriques marche',
+  },
+  fentes_marchees: {
+    feel: 'Cuisse avant et fesse.',
+    notFeel: 'Genou douloureux.',
+    mistakes: ['Genou avant qui dépasse beaucoup les orteils ou rentre vers l\'intérieur.'],
+    easy: { dose: '2 × 6 par côté', how: 'Fente statique avec une main au mur, descente partielle.' },
+    hard: { dose: '3 × 12 par côté', how: 'Avec haltères.' },
+    video: 'fentes avant débutant',
+  },
+  planche: {
+    feel: 'Les abdos et les fessiers.',
+    notFeel: 'Le bas du dos (les hanches tombent) ou les épaules.',
+    mistakes: ['Fesses trop hautes ou trop basses.', 'Bloquer la respiration.'],
+    easy: { dose: '3 × 20 s', how: 'Genoux au sol, corps aligné des genoux à la tête.' },
+    hard: { dose: '3 × 60 s', how: 'Lève un pied à tour de rôle.' },
+    video: 'planche abdominale débutant genoux',
+  },
+  equilibre: {
+    feel: 'Dans la cheville, le pied et la fesse.',
+    mistakes: ['Genou verrouillé.'],
+    easy: { dose: '2 × 20 s par côté', how: 'Une main à côté d\'un mur, prête à rattraper.' },
+    hard: { dose: '3 × 30 s par côté', how: 'Yeux fermés ou sur un coussin.' },
+    video: 'équilibre unipodal coureur',
+  },
+  etirement_mollets: { feel: 'Le mollet, sans douleur.', video: 'étirement mollet mur' },
+  etirement_quadri: { feel: 'L\'avant de la cuisse.', video: 'étirement quadriceps debout' },
+  etirement_flechisseurs: { feel: 'L\'avant de la hanche du genou au sol.', notFeel: 'Le bas du dos : serre davantage la fesse.', video: 'étirement psoas fente basse' },
+  etirement_tfl: { feel: 'Le côté de la hanche.', video: 'étirement TFL debout' },
+  rouleau_fessiers: { feel: 'Une pression « qui fait du bien » dans la fesse.', notFeel: 'Une douleur vive.', video: 'rouleau massage fessier TFL' },
+  act_pont: { feel: 'Les fessiers qui se réveillent.', video: 'pont fessier' },
+  act_clamshell: { feel: 'Le côté de la fesse.', video: 'clamshell exercice' },
+  act_monster: { feel: 'Le côté des fesses.', video: 'monster walk élastique' },
+  extension_couche: { feel: 'Le bas du dos qui s\'extend doucement.', notFeel: 'Douleur qui descend dans la jambe : stop.', video: 'extension McKenzie coudes' },
+};
+for (const [k, g] of Object.entries(GUIDE)) if (EXERCISES[k]) Object.assign(EXERCISES[k], g);
+
+export const LEVELS = { '-1': 'Version facile', 0: 'Version normale', 1: 'Version plus dure' };
+
+/** Version à afficher selon le niveau choisi pour cet exercice (−1, 0, +1). */
+export function variant(id, level = 0) {
+  const x = EXERCISES[id];
+  if (level < 0 && x.easy) return { ...x, ...x.easy, name: x.easy.name || x.name, level: -1 };
+  if (level > 0 && x.hard) return { ...x, ...x.hard, name: x.hard.name || x.name, level: 1 };
+  return { ...x, level: 0 };
+}

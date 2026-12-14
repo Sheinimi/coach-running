@@ -100,12 +100,17 @@ export const STEPS = [
       <p>As-tu ces fragilités ?</p>
       <label class="check"><input type="checkbox" id="itb" ${p.itb ? 'checked' : ''}> Syndrome de l'essuie-glace (douleur à l'extérieur du genou)</label>
       <label class="check"><input type="checkbox" id="sciatique" ${p.sciatique ? 'checked' : ''}> Sciatique / lombaires</label>
+      <p>Ton niveau en renforcement musculaire ?</p>
+      ${radio('strengthLevel', p.strengthLevel || 'debutant', [
+        ['debutant', 'Débutant', 'versions faciles des exercices pour commencer'],
+        ['intermediaire', 'Intermédiaire', 'versions normales'],
+      ])}
       <p>À quel rythme veux-tu augmenter ton volume ?</p>
       ${radio('progression', p.progression || (p.runningYears === '<1' ? 'prudente' : 'standard'), Object.entries(PROGRESSION).map(([k, v]) => [k, v.label]))}
       <label>Volume maximum que tu t'autorises (km/semaine, facultatif) <input type="number" id="maxWeeklyKmCap" min="5" max="200" inputmode="numeric" value="${h(p.maxWeeklyKmCap)}" placeholder="ex. 30"></label>`,
     read: (p) => {
       p.itb = document.getElementById('itb').checked; p.sciatique = document.getElementById('sciatique').checked;
-      p.progression = checkedRadio('progression') || 'standard'; p.maxWeeklyKmCap = val('maxWeeklyKmCap');
+      p.progression = checkedRadio('progression') || 'standard'; p.strengthLevel = checkedRadio('strengthLevel') || 'debutant'; p.maxWeeklyKmCap = val('maxWeeklyKmCap');
     },
   },
 ];
