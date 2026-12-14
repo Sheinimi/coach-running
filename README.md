@@ -28,6 +28,14 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
   fréquence cardiaque, nombre et régularité des fractions), avec 1 à 3 conseils. Tu indiques ton ressenti
   (facile → trop dur) ; deux séances « trop dur » en 10 jours font baisser l'intensité.
   Astuce : appuie sur « Tour » à chaque fraction pour une analyse précise des fractionnés.
+- **Écran « Aujourd'hui »** : bande des 7 jours (touche un jour pour le voir), la journée dans l'ordre
+  (activation, séance, étirements, renfo, routine dos), retour de la dernière séance en tête.
+- **Mode guidé** pour le renfo : un exercice à la fois, minuteur, bip et vibration, écran gardé allumé.
+- **Déplacer ou sauter une séance** (bouton ⋯) : jours proposés selon ta semaine, remplacement par
+  30 min faciles, et « Fatigué » ou « Malade » allègent les jours suivants.
+- **Synchro automatique** à l'ouverture de l'appli (si la dernière date de plus de 10 min), avec l'heure de la
+  dernière synchro dans l'en-tête.
+- **Progression** (onglet Stats) : km de la semaine, séances et routines faites, courbe de ta forme.
 - **Rappels** : export `.ics` vers ton agenda + notifications quand l'appli est ouverte.
 - **« Pourquoi ce plan ? »** (onglet Stats) explique d'où viennent le volume de départ, le plafond et les allures.
 

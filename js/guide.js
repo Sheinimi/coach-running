@@ -1,0 +1,236 @@
+// Mode séance guidé : un exercice à la fois, minuteur, bip et vibration.
+
+const h = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+const REST_SET = 30;   // récupération entre deux séries
+const REST_SIDE = 10;  // changement de côté
+const REST_HOLD = 5;   // entre deux maintiens d'une même série
+
+/** Lit une dose écrite en français (« 3 × 12 par côté », « 3 séries de 5 × 10 s », « 30 s par côté »…). */
+export function parseDose(dose) {
+  const d = String(dose || '').toLowerCase().replace(/x/g, '×');
+  const sides = /par côté|chaque côté|chaque jambe/.test(d) ? 2 : 1;
+  let m;
+  if ((m = d.match(/^(\d+)\s*séries? de (\d+)\s*×\s*(\d+)\s*s/))) return { sets: +m[1], holds: +m[2], hold: +m[3], sides };
+  if ((m = d.match(/^(\d+)\s*×\s*(\d+)\s*maintiens? de (\d+)\s*s/))) return { sets: +m[1], holds: +m[2], hold: +m[3], sides };
+  if ((m = d.match(/^(\d+)\s*×\s*(\d+)(?:\s*-\s*\d+)?\s*s\b/))) return { sets: +m[1], hold: +m[2], sides };
+  if ((m = d.match(/^(\d+)\s*×\s*(\d+)/))) return { sets: +m[1], reps: +m[2], sides };
+  if ((m = d.match(/^(\d+)\s*min\b/))) return { sets: 1, hold: +m[1] * 60, sides };
+  if ((m = d.match(/^(\d+)\s*s\b/))) return { sets: 1, hold: +m[1], sides };
+  if ((m = d.match(/^(\d+)\s*cycles?/))) return { sets: 1, reps: +m[1], sides };
+  return { sets: 1, sides };
+}
+
+/** Découpe un exercice en étapes : séries chronométrées, séries à compter, récupérations. */
+export function buildPhases(dose) {
+  const p = parseDose(dose);
+  const out = [];
+  const sideTxt = (s) => (p.sides === 2 ? (s === 0 ? ' · 1er côté' : ' · 2e côté') : '');
+  for (let set = 0; set < p.sets; set++) {
+    for (let side = 0; side < p.sides; side++) {
+      const label = `Série ${set + 1}/${p.sets}${sideTxt(side)}`;
+      if (p.holds) {
+        for (let k = 0; k < p.holds; k++) {
+          out.push({ kind: 'timer', secs: p.hold, label: `${label} · maintien ${k + 1}/${p.holds}` });
+          if (k < p.holds - 1) out.push({ kind: 'rest', secs: REST_HOLD, label: 'Relâche' });
+        }
+      } else if (p.hold) {
+        out.push({ kind: 'timer', secs: p.hold, label });
+      } else {
+        out.push({ kind: 'reps', reps: p.reps, label });
+      }
+      const last = set === p.sets - 1 && side === p.sides - 1;
+      if (!last) out.push(side < p.sides - 1 ? { kind: 'rest', secs: REST_SIDE, label: 'Change de côté' } : { kind: 'rest', secs: REST_SET, label: 'Récupération' });
+    }
+  }
+  return out;
+}
+
+let G = null; // état de la séance guidée en cours
+let audio = null;
+let wakeLock = null;
+
+function root() {
+  let el = document.getElementById('guide');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'guide';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    document.body.appendChild(el);
+    el.addEventListener('click', onClick);
+  }
+  return el;
+}
+
+function beep(long = false) {
+  try {
+    audio ||= new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator();
+    const g = audio.createGain();
+    o.frequency.value = long ? 660 : 880;
+    g.gain.setValueAtTime(0.0001, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.3, audio.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + (long ? 0.6 : 0.2));
+    o.connect(g).connect(audio.destination);
+    o.start();
+    o.stop(audio.currentTime + (long ? 0.65 : 0.25));
+  } catch { /* pas de son disponible */ }
+  navigator.vibrate?.(long ? [200, 100, 200] : 150);
+}
+
+async function keepAwake() {
+  try { if (G && 'wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch { /* refusé */ }
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (G && !document.hidden) keepAwake(); });
+
+/**
+ * Ouvre le mode guidé.
+ * @param {object} o { title, items: [{ id, name, dose, how, feel, notFeel, level, levelTxt }], startAt, onDone(id), onClose() }
+ */
+export function openGuide(o) {
+  G = { ...o, i: Math.max(0, o.startAt || 0), p: 0, phases: null, left: 0, endAt: 0, running: false, finished: false };
+  enterExercise();
+  document.body.classList.add('guiding');
+  keepAwake();
+  draw();
+  G.timer = setInterval(tick, 200);
+}
+
+export const isGuiding = () => !!G;
+
+function close() {
+  if (!G) return;
+  clearInterval(G.timer);
+  const cb = G.onClose;
+  G = null;
+  wakeLock?.release?.().catch(() => {});
+  wakeLock = null;
+  document.body.classList.remove('guiding');
+  root().innerHTML = '';
+  root().hidden = true;
+  cb?.();
+}
+
+function enterExercise() {
+  const it = G.items[G.i];
+  G.phases = buildPhases(it.dose);
+  G.p = 0;
+  G.running = false;
+  G.left = G.phases[0]?.secs || 0;
+}
+
+function startPhase(autostart) {
+  const ph = G.phases[G.p];
+  G.left = ph.secs || 0;
+  G.running = !!ph.secs && autostart;
+  if (G.running) G.endAt = Date.now() + G.left * 1000;
+}
+
+function nextPhase() {
+  if (G.p < G.phases.length - 1) {
+    G.p++;
+    startPhase(true);
+    if (G.phases[G.p].kind !== 'rest') beep();
+  } else {
+    finishExercise();
+  }
+  draw();
+}
+
+function finishExercise() {
+  G.onDone?.(G.items[G.i].id);
+  G.doneCount = (G.doneCount || 0) + 1;
+  beep(true);
+  if (G.i < G.items.length - 1) { G.i++; enterExercise(); } else { G.finished = true; G.running = false; }
+}
+
+function tick() {
+  if (!G?.running) return;
+  G.left = Math.max(0, (G.endAt - Date.now()) / 1000);
+  if (G.left <= 0) { nextPhase(); return; }
+  const t = document.getElementById('g-time');
+  const ring = document.getElementById('g-ring');
+  if (t) t.textContent = fmt(G.left);
+  if (ring) ring.style.setProperty('--pct', pct());
+}
+
+const fmt = (s) => { const v = Math.ceil(s); return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`; };
+const pct = () => { const ph = G.phases[G.p]; return ph?.secs ? `${Math.round((1 - G.left / ph.secs) * 100)}%` : '0%'; };
+
+function onClick(e) {
+  const b = e.target.closest('button');
+  if (!b || !G) return;
+  const a = b.dataset.g;
+  if (a === 'close' || a === 'end') return close();
+  if (a === 'main') {
+    const ph = G.phases[G.p];
+    if (ph.kind === 'reps') return nextPhase();
+    if (G.running) { G.running = false; G.left = Math.max(0, (G.endAt - Date.now()) / 1000); }
+    else { G.running = true; G.endAt = Date.now() + G.left * 1000; beep(); }
+    return draw();
+  }
+  if (a === 'skiprest') return nextPhase();
+  if (a === 'prev') { if (G.p > 0) { G.p = 0; startPhase(false); } else if (G.i > 0) { G.i--; enterExercise(); } return draw(); }
+  if (a === 'next') { if (G.i < G.items.length - 1) { G.i++; enterExercise(); } else { G.finished = true; G.running = false; } return draw(); }
+  if (a === 'done') { finishExercise(); return draw(); }
+}
+
+const ICON = {
+  x: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  prev: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>',
+  next: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>',
+  play: '<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>',
+  pause: '<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>',
+  check: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>',
+};
+
+function draw() {
+  const el = root();
+  el.hidden = false;
+  if (G.finished) {
+    el.innerHTML = `<div class="g-wrap g-end">
+      <div class="g-big">✔</div>
+      <h2>${h(G.title)} terminée</h2>
+      <p class="g-muted">${G.doneCount || 0} exercice${G.doneCount > 1 ? 's' : ''} coché${G.doneCount > 1 ? 's' : ''} sur ${G.items.length}.${G.doneCount ? ' Bravo !' : ''}</p>
+      <button class="g-cta" data-g="end">Fermer</button>
+    </div>`;
+    return;
+  }
+  const it = G.items[G.i];
+  const ph = G.phases[G.p];
+  const nextIt = G.items[G.i + 1];
+  const isRest = ph.kind === 'rest';
+  const center = ph.kind === 'reps'
+    ? `<div class="g-ring g-reps"><div><span class="g-time">${ph.reps || '✓'}</span><span class="g-muted">${ph.reps ? 'répétitions' : 'à ton rythme'}</span></div></div>`
+    : `<div class="g-ring ${isRest ? 'rest' : ''}" id="g-ring" style="--pct:${pct()}"><div><span class="g-time" id="g-time">${fmt(G.left)}</span><span class="g-muted">${isRest ? h(ph.label) : G.running ? 'tiens bon' : 'appuie sur ▶'}</span></div></div>`;
+  const mainIcon = ph.kind === 'reps' ? ICON.check : G.running ? ICON.pause : ICON.play;
+  const mainLabel = ph.kind === 'reps' ? 'Série faite' : G.running ? 'Pause' : 'Démarrer';
+  el.innerHTML = `<div class="g-wrap">
+    <div class="g-top">
+      <button class="g-round" data-g="close" aria-label="Quitter le mode guidé">${ICON.x}</button>
+      <span class="g-muted">${h(G.title)} · ${G.i + 1} / ${G.items.length}</span>
+      <span class="g-sp"></span>
+    </div>
+    <div class="g-bars">${G.items.map((_, k) => `<span class="${k < G.i ? 'done' : k === G.i ? 'on' : ''}"></span>`).join('')}</div>
+    <div class="g-head">
+      <h2>${h(it.name)}</h2>
+      <p class="g-muted">${isRest ? 'Prochaine : ' + h(G.phases[G.p + 1]?.label || '') : h(ph.label)}</p>
+      ${it.levelTxt ? `<span class="g-pill">${h(it.levelTxt)}</span>` : ''}
+    </div>
+    ${center}
+    ${isRest ? '<button class="g-link" data-g="skiprest">Passer la récupération</button>' : ''}
+    <div class="g-cue">
+      ${it.how ? `<b class="g-how">COMMENT</b><span>${h(it.how)}</span>` : ''}
+      ${it.feel ? `<b class="g-ok">TU DOIS SENTIR</b><span>${h(it.feel)}</span>` : ''}
+      ${it.notFeel ? `<b class="g-warn">SI TU SENS PLUTÔT</b><span>${h(it.notFeel)}</span>` : ''}
+    </div>
+    <div class="g-ctrl">
+      <button class="g-round big2" data-g="prev" aria-label="Revenir au début de l'exercice ou à l'exercice précédent">${ICON.prev}</button>
+      <button class="g-main" data-g="main" aria-label="${mainLabel}">${mainIcon}</button>
+      <button class="g-round big2" data-g="next" aria-label="Passer à l'exercice suivant sans le cocher">${ICON.next}</button>
+    </div>
+    <button class="g-link" data-g="done">Exercice fait, suivant</button>
+    <p class="g-muted g-c">${nextIt ? `Ensuite : ${h(nextIt.name)} · ${h(nextIt.dose)}` : 'Dernier exercice'}</p>
+  </div>`;
+}
