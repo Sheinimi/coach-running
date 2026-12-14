@@ -426,7 +426,7 @@ function renderExercises() {
         <li><b>Après une séance dure ou une sortie longue</b> : juste des étirements doux. Le plan ne met pas de renfo ces jours-là.</li>
         <li><b>La veille d'une séance dure</b> : pas de renfo lourd, le plan l'évite.</li>
       </ul></section>
-    ${Object.entries(ROUTINES).map(([id, r]) => `<section class="card"><h3>${r.icon} ${h(r.name)} <small class="muted">${r.duration}</small></h3><p class="when">🕒 ${h(r.when)}</p>${list(r.ex)}</section>`).join('')}
+    ${Object.entries(ROUTINES).map(([id, r]) => `<section class="card"><h3>${r.icon} ${h(r.name)} <small class="muted">${r.duration}</small></h3><p class="when">🕒 ${h(r.when)}</p><button class="small" data-guide="${ymd(new Date())}|${id}">▶ Faire maintenant (mode guidé)</button>${list(r.ex)}</section>`).join('')}
     ${extra.length ? `<section class="card"><h3>Optionnel</h3>${list(extra)}</section>` : ''}`;
 }
 

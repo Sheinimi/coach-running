@@ -484,13 +484,19 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
       return Array.from({ length: n }, (_, k) => pool[Math.round((k * (pool.length - 1)) / Math.max(1, n - 1))]);
     };
     const renfoN = raceDay !== null || mode === 'chargee' ? 1 : weekStatus.level === 'protection' ? 4 : hasMuscu ? 2 : 3;
-    if (profile.itb) spread(notBeforeHard, rest2, renfoN).forEach((x) => x.routines.push('itb'));
+    const itbDays = profile.itb ? spread(notBeforeHard, rest2, renfoN) : [];
+    const coreDays = [];
+    // Avec l'essuie-glace, un des créneaux renfo devient du renfo coureur (sinon il n'aurait jamais de place).
+    if (!hasMuscu && itbDays.length >= 2) coreDays.push(itbDays.splice(Math.floor(itbDays.length / 2), 1)[0]);
+    itbDays.forEach((x) => x.routines.push('itb'));
     if (profile.sciatique) out.forEach((x) => x.routines.unshift('sciatique')); // quotidien, court
     // Activation légère des hanches avant les séances exigeantes (pas de vrai renfo avant de courir).
     if (profile.itb) out.filter((x) => ['quality', 'long', 'race'].includes(x.session.type)).forEach((x) => x.routines.unshift('activation'));
     if (!hasMuscu) {
       const coreN = profile.itb || raceDay !== null || mode !== 'normale' ? 1 : 2;
-      spread(notBeforeHard.filter((x) => !x.routines.includes('itb')), rest2.filter((x) => !x.routines.includes('itb')), coreN).forEach((x) => x.routines.push('core'));
+      const free = notBeforeHard.filter((x) => !x.routines.includes('itb') && !coreDays.includes(x));
+      coreDays.push(...spread(free, [], Math.max(0, coreN - coreDays.length)));
+      coreDays.forEach((x) => x.routines.push('core'));
     }
 
     weeks.push({

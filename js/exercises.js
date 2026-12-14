@@ -119,6 +119,19 @@ export const EXERCISES = {
     how: 'Grand pas en avant, descends le genou arrière près du sol, buste droit, repousse pour revenir.',
     tip: 'Genou avant dans l\'axe du pied.',
   },
+  pont_iso: {
+    name: 'Pont fessier isométrique',
+    dose: '3 × 30 s',
+    how: 'Sur le dos, genoux fléchis, pieds à plat. Monte le bassin jusqu\'à aligner genoux, hanches et épaules, puis tiens la position sans bouger en serrant les fesses.',
+    tip: 'Respire normalement pendant le maintien. L\'isométrie (effort sans mouvement) est idéale pour construire de la force sans irriter le genou ni le dos.',
+  },
+  ischio_iso: {
+    name: 'Ischios isométriques sur chaise',
+    dose: '3 × 30 s',
+    how: 'Sur le dos, talons posés sur une chaise, genoux pliés à environ 90°. Appuie les talons vers le bas et vers toi (comme pour les ramener vers tes fesses), sans bouger, en serrant l\'arrière des cuisses.',
+    tip: 'Monte le bassin de quelques centimètres pour intensifier. Genoux pliés, le nerf sciatique n\'est pas mis en tension : c\'est compatible avec ta sciatique.',
+    caution: true,
+  },
   planche: {
     name: 'Planche ventrale',
     dose: '3 × 30-45 s',
@@ -224,10 +237,10 @@ export const ROUTINES = {
   },
   core: {
     name: 'Renfo coureur',
-    duration: '20 min',
+    duration: '25 min',
     icon: '💪',
     when: 'Après ton footing ou plus tard dans la journée, jamais juste avant une séance. Un jour de repos, quand tu veux.',
-    ex: ['mollets_excentriques', 'fentes_marchees', 'squat_bulgare', 'planche', 'dead_bug', 'equilibre'],
+    ex: ['mollets_excentriques', 'fentes_marchees', 'squat_bulgare', 'pont_iso', 'ischio_iso', 'planche', 'dead_bug', 'equilibre'],
   },
 };
 
@@ -251,7 +264,7 @@ const GUIDE = {
     feel: 'Sur le côté et l\'arrière de la fesse du dessus.',
     notFeel: 'Devant la hanche ou dans le bas du dos : tu fais basculer le bassin.',
     mistakes: ['Le bassin roule vers l\'arrière quand le genou s\'ouvre.', 'Ouvrir trop grand : un petit mouvement suffit.'],
-    easy: { dose: '2 × 10 par côté', how: 'Sans élastique, dos contre un mur pour sentir si le bassin bouge.' },
+    easy: { name: 'Clamshell sans élastique', dose: '2 × 10 par côté', how: 'Sans élastique, dos contre un mur pour sentir si le bassin bouge.' },
     hard: { dose: '3 × 20 par côté', how: 'Élastique plus résistant et 3 s de pause genou ouvert.' },
     video: 'clamshell exercice moyen fessier',
   },
@@ -387,6 +400,22 @@ const GUIDE = {
     easy: { dose: '2 × 6 par côté', how: 'Fente statique avec une main au mur, descente partielle.' },
     hard: { dose: '3 × 12 par côté', how: 'Avec haltères.' },
     video: 'fentes avant débutant',
+  },
+  pont_iso: {
+    feel: 'Les fessiers, puis l\'arrière des cuisses quand ça dure.',
+    notFeel: 'Le bas du dos : baisse un peu le bassin et serre davantage les fesses. Des crampes à l\'arrière des cuisses : rapproche les pieds des fesses.',
+    mistakes: ['Cambrer le dos pour monter plus haut.', 'Bloquer la respiration.', 'Laisser les genoux s\'écarter ou se rapprocher.'],
+    easy: { dose: '3 × 20 s', how: 'Bassin à mi-hauteur, pieds bien proches des fesses. Augmente de 5 s par séance.' },
+    hard: { name: 'Pont isométrique sur une jambe', dose: '3 × 30 s par côté', how: 'Une jambe tendue en l\'air, bassin bien horizontal (il ne doit pas pencher).' },
+    video: 'pont fessier isométrique',
+  },
+  ischio_iso: {
+    feel: 'L\'arrière des cuisses, près du genou et au milieu de la cuisse.',
+    notFeel: 'Une douleur qui descend dans la jambe ou des fourmillements : arrête (signal du nerf). Une crampe : relâche, secoue la jambe et appuie moins fort.',
+    mistakes: ['Pousser à fond dès la première seconde : monte progressivement en 3 s.', 'Cambrer le dos en montant le bassin.'],
+    easy: { dose: '3 × 20 s', how: 'Bassin au sol, appuie seulement à 50 % de ta force. Augmente de 5 s par séance.' },
+    hard: { name: 'Ischios isométriques sur une jambe', dose: '3 × 30 s par côté', how: 'Bassin décollé, un seul talon sur la chaise, l\'autre jambe en l\'air.' },
+    video: 'isometric hamstring bridge chair',
   },
   planche: {
     feel: 'Les abdos et les fessiers.',
