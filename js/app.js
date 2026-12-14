@@ -1,4 +1,4 @@
-import * as strava from './strava.js';
+import * as src from './intervals.js';
 import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, addDays, isRun } from './plan.js';
 import { EXERCISES, ROUTINES } from './exercises.js';
 import { fmtPace, fmtTime, predictTime } from './vdot.js';
@@ -30,7 +30,7 @@ function toast(msg, isError = false) {
 }
 
 function recompute() {
-  acts = strava.getCachedActivities();
+  acts = src.getCachedActivities();
   metrics = analyze(acts.items);
   plan = buildPlan(profile, metrics, checkins);
 }
@@ -58,7 +58,7 @@ function sessionCard(day, big = false) {
         ${s.km ? `<span class="km">${s.km} km</span>` : ''}
       </div>
       ${big ? `<p>${h(s.desc)}</p>` : ''}
-      ${runs.length ? `<div class="strava-done">✔ Strava : ${doneKm.toFixed(1)} km · ${runs.map((r) => `${h(r.name)} (${fmtPace(r.moving_time / (r.distance / 1000))}/km)`).join(', ')}</div>` : ''}
+      ${runs.length ? `<div class="strava-done">✔ Fait : ${doneKm.toFixed(1)} km · ${runs.map((r) => `${h(r.name)} (${fmtPace(r.moving_time / (r.distance / 1000))}/km)`).join(', ')}</div>` : ''}
     </div>`;
 }
 
@@ -184,7 +184,7 @@ function renderStats() {
   const acwrTxt = acwr == null ? '–' : `${Math.round(acwr * 100)} %`;
   const acwrState = acwr == null ? '' : acwr > 1.5 ? '⚠️ trop rapide' : acwr > 1.3 ? '↗ en hausse' : acwr < 0.8 ? '↘ en baisse' : '✔ stable';
   return `
-    ${acts.demo ? '<div class="banner warn">Données de démonstration : connecte Strava dans les réglages pour utiliser tes vraies courses.</div>' : ''}
+    ${acts.demo ? '<div class="banner warn">Données de démonstration : connecte intervals.icu dans les réglages pour utiliser tes vraies courses.</div>' : ''}
     <section class="card">
       <h3>Volume hebdomadaire (km)</h3>
       <div class="bars" role="img" aria-label="Kilomètres par semaine sur 12 semaines">
@@ -219,20 +219,21 @@ function renderStats() {
 }
 
 function renderSettings() {
-  const cfg = strava.getConfig();
-  const tok = strava.getTokens();
-  const ath = tok?.athlete;
+  const cfg = src.getConfig();
   return `
     <section class="card">
-      <h3>Strava</h3>
-      ${strava.isConnected()
-        ? `<p>Connecté${ath ? ` en tant que <b>${h(ath.firstname)} ${h(ath.lastname)}</b>` : ''}. Dernière synchro : ${acts.syncedAt ? new Date(acts.syncedAt).toLocaleString('fr-FR') : 'jamais'}.</p>
+      <h3>Données Garmin (via intervals.icu)</h3>
+      ${src.isConnected()
+        ? `<p>Connecté${cfg.athleteName ? ` en tant que <b>${h(cfg.athleteName)}</b>` : ''}. Dernière synchro : ${acts.syncedAt && !acts.demo ? new Date(acts.syncedAt).toLocaleString('fr-FR') : 'jamais'}.</p>
            <div class="row"><button id="sync">Synchroniser</button><button class="ghost" id="disconnect">Déconnecter</button></div>`
-        : `<p class="small">1. Crée une application sur <a href="https://www.strava.com/settings/api" target="_blank" rel="noopener">strava.com/settings/api</a> avec comme <i>Authorization Callback Domain</i> : <code>${h(location.hostname)}</code><br>2. Colle ici le Client ID et le Client Secret.</p>
-           <label>Client ID <input id="clientId" value="${h(cfg.clientId)}" inputmode="numeric"></label>
-           <label>Client Secret <input id="clientSecret" type="password" value="${h(cfg.clientSecret)}"></label>
-           <div class="row"><button id="connect">Se connecter à Strava</button><button class="ghost" id="demo">Essayer avec des données de démo</button></div>
-           <p class="small muted">Les identifiants restent uniquement sur cet appareil (stockage local du navigateur).</p>`}
+        : `<ol class="small">
+             <li>Crée un compte gratuit sur <a href="https://intervals.icu" target="_blank" rel="noopener noreferrer">intervals.icu</a> et relie Garmin Connect (Settings → Connections → Garmin).</li>
+             <li>Dans intervals.icu : Settings → Developer Settings → génère une clé API.</li>
+             <li>Colle la clé ci-dessous et clique sur « Tester et connecter ».</li>
+           </ol>
+           <label>Clé API intervals.icu <input id="apiKey" type="password" autocomplete="off" spellcheck="false"></label>
+           <div class="row"><button id="connect">Tester et connecter</button><button class="ghost" id="demo">Essayer avec des données de démo</button></div>
+           <p class="small muted">🔒 La clé reste uniquement sur cet appareil et n'est envoyée qu'à intervals.icu. Elle donne accès à ton compte intervals.icu : ne la partage pas, et régénère-la si tu perds ton téléphone.</p>`}
     </section>
     <section class="card">
       <h3>Objectif</h3>
@@ -251,7 +252,7 @@ function renderSettings() {
     </section>
     <section class="card">
       <h3>Réglages avancés</h3>
-      <label>VDOT manuel (laisse vide pour l'estimer depuis Strava) <input id="vdotOverride" type="number" step="0.5" min="25" max="85" value="${h(profile.vdotOverride)}"></label>
+      <label>VDOT manuel (laisse vide pour l'estimer depuis tes courses) <input id="vdotOverride" type="number" step="0.5" min="25" max="85" value="${h(profile.vdotOverride)}"></label>
       <label>Volume minimum de départ (km/sem.) <input id="minWeeklyKm" type="number" min="5" max="100" value="${h(profile.minWeeklyKm)}"></label>
     </section>
     <section class="card">
@@ -268,7 +269,7 @@ function render() {
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   const views = { today: renderToday, week: renderWeek, exercises: renderExercises, stats: renderStats, settings: renderSettings };
   $('#main').innerHTML = !acts.items.length && tab !== 'settings' && tab !== 'exercises'
-    ? `<section class="card"><h2>Bienvenue 👋</h2><p>Connecte ton compte Strava pour que le plan s'appuie sur tes vraies données, ou essaie avec des données de démo.</p><button data-go="settings">Configurer</button></section>`
+    ? `<section class="card"><h2>Bienvenue 👋</h2><p>Connecte ta montre Garmin (via intervals.icu) pour que le plan s'appuie sur tes vraies données, ou essaie avec des données de démo.</p><button data-go="settings">Configurer</button></section>`
     : views[tab]();
 }
 
@@ -286,14 +287,20 @@ document.addEventListener('click', async (e) => {
   }
   switch (t.id) {
     case 'connect': {
-      const clientId = $('#clientId').value.trim(), clientSecret = $('#clientSecret').value.trim();
-      if (!clientId || !clientSecret) return toast('Renseigne le Client ID et le Client Secret.', true);
-      strava.setConfig({ clientId, clientSecret });
-      strava.authorize(); break;
+      const apiKey = $('#apiKey').value.trim();
+      if (!/^[A-Za-z0-9_-]{8,}$/.test(apiKey)) return toast('Clé API invalide : copie-la depuis intervals.icu.', true);
+      t.disabled = true; t.textContent = 'Test en cours…';
+      try {
+        const athleteName = await src.testKey(apiKey);
+        src.setConfig({ apiKey, athleteName });
+        toast(`Connecté : ${athleteName}`);
+        await doSync(true);
+      } catch (err) { toast(err.message, true); render(); }
+      break;
     }
-    case 'demo': strava.setCachedActivities(strava.demoActivities()); tab = 'today'; render(); toast('Données de démo chargées.'); break;
+    case 'demo': src.setCachedActivities(src.demoActivities()); tab = 'today'; render(); toast('Données de démo chargées.'); break;
     case 'sync': await doSync(true); break;
-    case 'disconnect': if (confirm('Déconnecter Strava ?')) { strava.disconnect(); render(); } break;
+    case 'disconnect': if (confirm('Déconnecter et effacer la clé de cet appareil ?')) { src.disconnect(); render(); } break;
     case 'ics': downloadIcs(planToIcs(plan, profile.reminderTime)); break;
   }
 });
@@ -337,10 +344,10 @@ document.addEventListener('input', (e) => {
 });
 
 async function doSync(manual = false) {
-  if (!strava.isConnected()) return;
+  if (!src.isConnected()) return;
   try {
     $('#syncing').hidden = false;
-    const v = await strava.sync();
+    const v = await src.sync();
     if (manual) toast(`${v.items.filter(isRun).length} courses récupérées.`);
     render();
   } catch (err) {
@@ -376,12 +383,9 @@ async function checkReminder() {
 // ---------- Démarrage ----------
 (async function init() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  try {
-    if (await strava.handleCallback()) { toast('Strava connecté !'); await doSync(true); tab = 'today'; }
-  } catch (err) { toast(err.message, true); }
   render();
-  const { syncedAt, demo } = strava.getCachedActivities();
-  if (strava.isConnected() && !demo && Date.now() - syncedAt > 3600e3) doSync();
+  const { syncedAt, demo } = src.getCachedActivities();
+  if (src.isConnected() && !demo && Date.now() - syncedAt > 3600e3) doSync();
   checkReminder();
   setInterval(checkReminder, 60e3);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); checkReminder(); } });

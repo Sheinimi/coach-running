@@ -31,7 +31,7 @@ export const weekday = (d) => (d.getDay() + 6) % 7; // lundi = 0
 export const isRun = (a) => ['Run', 'TrailRun', 'VirtualRun'].includes(a.sport_type || a.type);
 const actDate = (a) => new Date(a.start_date_local.replace('Z', ''));
 
-/** Métriques actuelles calculées à partir des activités Strava. */
+/** Métriques actuelles calculées à partir des activités. */
 export function analyze(activities, now = new Date()) {
   const runs = activities.filter(isRun).map((a) => ({ ...a, date: actDate(a) }));
   const wk0 = startOfWeek(now);

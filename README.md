@@ -1,10 +1,10 @@
 # Coach Running
 
-Appli web mobile (PWA) qui construit un plan de course à pied adapté à tes données Strava,
+Appli web mobile (PWA) qui construit un plan de course à pied adapté aux données de ta montre Garmin,
 avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et rappels.
 
 ## Ce que fait l'appli
-- **Analyse Strava** (120 derniers jours) : volume/semaine, sortie la plus longue, charge 7 j vs moyenne 28 j,
+- **Analyse de tes courses** (120 derniers jours) : volume/semaine, sortie la plus longue, charge 7 j vs moyenne 28 j,
   estimation de la forme (VDOT de Daniels), puis tes allures d'entraînement et des temps estimés.
 - **Plan adaptatif** jusqu'à ta course (5 km → marathon) : foncier → développement → spécifique → affûtage,
   +7 %/semaine maximum, une semaine d'allègement toutes les 4, sortie longue +2 km/semaine maximum.
@@ -25,14 +25,23 @@ Tout est stocké dans le navigateur (localStorage). Il n'y a pas de serveur.
 
 Pour tester sur ton ordinateur : `python3 -m http.server 8000`, puis ouvre http://localhost:8000.
 
-## Connexion à Strava
-1. Va sur https://www.strava.com/settings/api et crée une application.
-   - *Authorization Callback Domain* : `<ton-pseudo>.github.io` (ou `localhost` pour tester en local).
-2. Dans l'appli : *Réglages → Strava*, colle le **Client ID** et le **Client Secret**, puis « Se connecter ».
-3. Sur le téléphone, ouvre l'URL puis « Ajouter à l'écran d'accueil » pour l'installer comme une appli.
+## Connexion à ta montre Garmin (via intervals.icu, gratuit)
+L'API Strava est devenue payante en 2026, et Garmin ne propose pas d'API aux particuliers. L'appli passe donc
+par [intervals.icu](https://intervals.icu), qui récupère automatiquement tes activités Garmin.
 
-Le Client Secret reste sur ton appareil. C'est acceptable pour une appli personnelle, mais ne partage pas
-l'appli configurée.
+1. Crée un compte gratuit sur intervals.icu et relie Garmin Connect (*Settings → Connections → Garmin*).
+2. Dans intervals.icu : *Settings → Developer Settings*, génère une **clé API**.
+3. Dans l'appli : *Réglages*, colle la clé puis « Tester et connecter ».
+4. Sur le téléphone, ouvre l'URL puis « Ajouter à l'écran d'accueil ».
+
+### Sécurité
+- La clé n'est **jamais** dans le code ni dans le dépôt : tu la saisis dans l'appli, elle est stockée
+  uniquement dans le navigateur de ton appareil et envoyée seulement à intervals.icu (en HTTPS).
+- La page interdit tout autre script ou destination réseau (Content-Security-Policy) et échappe tous les
+  textes affichés.
+- La clé donne accès à ton compte intervals.icu : ne la partage pas. En cas de doute (téléphone perdu…),
+  régénère-la dans intervals.icu, l'ancienne cesse alors de fonctionner.
+- « Déconnecter » efface la clé et les données de l'appareil.
 
 ## Avertissement
 Les exercices sont des bases classiques de prévention et ne remplacent pas un kiné ou un médecin.
