@@ -7,15 +7,39 @@ export const FEELINGS = { 1: '😌 Facile', 2: '🙂 Correct', 3: '😤 Dur', 4:
 const paceOf = (speed) => (speed > 0 ? 1000 / speed : null);
 const pct = (x) => `${Math.round(x * 100)} %`;
 
+/** Sépare une liste en deux groupes au plus grand écart de la valeur ; renvoie le groupe haut. */
+function upperGroup(list, key) {
+  const vals = list.map(key).sort((a, b) => a - b);
+  let gap = 0, cut = null;
+  for (let i = 1; i < vals.length; i++) if (vals[i] - vals[i - 1] > gap) { gap = vals[i] - vals[i - 1]; cut = (vals[i] + vals[i - 1]) / 2; }
+  // Écart trop faible : ce sont toutes de vraies répétitions, on ne coupe pas.
+  if (cut === null || gap < 0.25 * vals[vals.length - 1]) return list;
+  return list.filter((x) => key(x) > cut);
+}
+
 function workIntervals(detail, work) {
-  const ivs = detail?.intervals || [];
-  let w = ivs.filter((x) => /WORK/i.test(x.type));
-  if (!w.length && ivs.length >= 4) {
-    // Pas de typage : on prend les tours nettement plus rapides que la moyenne.
-    const avg = ivs.reduce((s, x) => s + x.speed, 0) / ivs.length;
-    w = ivs.filter((x) => x.speed > avg * 1.08);
+  const ivs = (detail?.intervals || []).filter((x) => x.time > 0);
+  if (!ivs.length) return [];
+  const typed = ivs.filter((x) => /WORK/i.test(x.type));
+  const recTyped = ivs.some((x) => /REC|REST/i.test(x.type));
+  let w = typed.length && recTyped ? typed : ivs; // si tout est « WORK », le typage ne nous apprend rien
+
+  // Retire échauffement / retour au calme / tours Auto Lap : bien plus longs qu'une répétition.
+  const repTime = work?.dur || (work?.dist && work?.pace ? (work.dist / 1000) * work.pace : 300);
+  w = w.filter((x) => x.time <= Math.max(repTime * 2.5, 150));
+  if (work?.kind === 'hill') w = w.filter((x) => x.time >= 10);
+
+  // Tours manuels début/fin d'effort : efforts et récupérations alternent.
+  // On garde le groupe qui monte le plus (côtes) ou qui va le plus vite (fractions sur le plat).
+  if (w.length >= 3 && (!work?.reps || w.length >= work.reps * 1.5)) {
+    const climbs = work?.kind === 'hill' && w.some((x) => x.elev > 2);
+    // Dénivelé par seconde (la redescente n'en a pas) ; sinon vitesse.
+    w = climbs ? upperGroup(w, (x) => x.elev / x.time) : upperGroup(w, (x) => x.speed);
+  } else if (!(typed.length && recTyped) && w.length >= 4) {
+    const avg = w.reduce((s, x) => s + x.speed, 0) / w.length;
+    const fast = w.filter((x) => x.speed > avg * 1.08);
+    if (fast.length >= 2) w = fast;
   }
-  if (work?.kind === 'hill') w = w.filter((x) => x.time >= 10 && x.time <= 120);
   return w;
 }
 
