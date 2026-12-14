@@ -4,6 +4,9 @@ Appli web mobile (PWA) qui construit un plan de course à pied adapté aux donn�
 avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et rappels.
 
 ## Ce que fait l'appli
+- **Objectif Backyard ultra** : nombre de boucles et temps par boucle visés ; simulations en boucles de 6,7 km
+  (départ toutes les heures), côtes en marche active, sortie la veille pour courir sur jambes fatiguées, boucle test
+  pendant l'affûtage, fiche du jour J (gestion des boucles, pauses, ravitaillement).
 - **Questionnaire** (Réglages → « Refaire le questionnaire ») : objectif et date, volume habituel, plus grosse
   semaine jamais faite, plus longue sortie récente, vrais records, jours de course, nombre de séances dures max,
   autres sports (jours + intensité), priorité (course / équilibre / autres sports), fragilités, rythme de progression.

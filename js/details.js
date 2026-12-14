@@ -38,6 +38,21 @@ export function sessionDetail(s, P, hrMax, profile) {
   const itb = profile?.itb;
   const raceZone = (g) => ({ '5k': 'race5k', '10k': 'race10k', semi: 'racesemi', marathon: 'racemarathon' }[g] || 'race10k');
 
+  if (s.loops) {
+    // Simulation de backyard ou jour de course : une boucle toutes les heures.
+    const loopKm = 6.7;
+    const runMin = s.loopMin || 50;
+    steps.push(step('Avant le départ', s.type === 'race' ? '10 min de marche + trot' : '5 min de marche', 'très facile', 'wu', hrMax, 'Pas de vrai échauffement : la première boucle en sert.'));
+    steps.push(step(`Chaque boucle (× ${s.loops})`, `${loopKm} km en ≈ ${runMin} min`, `${fmtPace(s.pace)}/km de moyenne, marche comprise`, 'rec', hrMax, 'Cours le plat et les descentes douces, marche toutes les montées dès la 1re boucle. Si tu es en avance, ralentis : arriver trop tôt ne rapporte rien.'));
+    steps.push({ name: 'Pause entre deux boucles', what: `≈ ${60 - runMin} min`, pace: '', hr: '', rpe: '', feel: '', note: 'Assieds-toi, bois 300-500 ml, mange 200-300 kcal (salé et sucré), règle tes affaires pour la boucle suivante, sois sur la ligne 2 min avant le départ.' });
+    steps.push({ name: 'Après', what: '', pace: '', hr: '', rpe: '', feel: '', note: 'Mange dans l\'heure, étirements très doux, et une journée de repos ou de marche ensuite.' });
+    total = s.loops * 60;
+    terrain.push('Idéalement une boucle proche de celle de ta course (route ou trail, même dénivelé). Sinon une boucle de 6,7 km autour de chez toi, avec ta voiture ou ton sac comme « base » pour la pause.');
+    if (itb) terrain.push('Essuie-glace : marche les descentes raides et change de côté de route à chaque boucle si la route est bombée.');
+    watch.push('Lance une seule activité Course pour toute la séance et appuie sur Tour au départ de chaque boucle : tu verras ton temps par boucle. En course, active l\'économie de batterie si l\'épreuve dure plus de 10 h.');
+    return { steps, terrain, watch, total };
+  }
+
   if (s.type === 'easy' || s.type === 'long') {
     const rec = s.recovery;
     const z = rec ? 'rec' : 'E';
@@ -55,7 +70,12 @@ export function sessionDetail(s, P, hrMax, profile) {
     steps.push(step('Échauffement', '15-20 min', range(P.E, P.Eslow), 'wu', hrMax, 'Commence au ralenti les 5 premières minutes.'));
     steps.push({ name: 'Éducatifs', what: '5 min', pace: '', hr: '', rpe: '', feel: '', note: 'Montées de genoux, talons-fesses, pas chassés (2 × 20 m chacun), puis 3 accélérations progressives de 80 m.' });
     total = 17 + 5 + 10;
-    if (w.kind === 'hill') {
+    if (w.kind === 'hill' && w.dur >= 90) {
+      steps.push(step('Corps de séance', `${w.reps} × ${dur(w.dur)} de montée en marche rapide`, 'marche la plus rapide possible, sans courir', 'T', hrMax, 'Buste légèrement penché, petits pas rapides, mains sur les cuisses si c\'est raide.'));
+      steps.push(step('Récupération', 'redescente', 'trot très lent', 'rec', hrMax, 'Descentes au pas si le genou tire.'));
+      total += (w.reps * (w.dur + 90)) / 60;
+      terrain.push('Côte de 8 à 15 %, assez longue pour monter 2 min (≈ 25 à 40 m de D+). Un sentier ou une rue très pentue fait l\'affaire.');
+    } else if (w.kind === 'hill') {
       const climbM = Math.round((w.dur * 1000) / (P.I * 1.25) / 10) * 10; // ~25 % plus lent qu'à plat
       const dplus = Math.round(climbM * 0.065);
       steps.push(step('Corps de séance', `${w.reps} × ${dur(w.dur)} en montée`, 'au ressenti : l\'allure ne compte pas en côte', 'hill', hrMax, `≈ ${climbM} m de montée par répétition.`));
@@ -94,7 +114,7 @@ export function sessionDetail(s, P, hrMax, profile) {
 export function detailText(d) {
   if (!d) return '';
   return [
-    ...d.steps.map((x) => `• ${x.name} : ${x.what}${x.pace ? `, ${x.pace}` : ''}${x.hr && x.hr !== '–' ? `, FC ${x.hr}` : ''}${x.note ? `. ${x.note}` : ''}`),
+    ...d.steps.map((x) => `• ${x.name}${x.what ? ` : ${x.what}` : ''}${x.pace ? `, ${x.pace}` : ''}${x.hr && x.hr !== '–' ? `, FC ${x.hr}` : ''}${x.note ? `. ${x.note}` : ''}`),
     d.terrain.length ? `Terrain : ${d.terrain.join(' ')}` : '',
     `Durée totale ≈ ${d.total} min`,
   ].filter(Boolean).join('\n');

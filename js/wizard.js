@@ -19,9 +19,14 @@ export const STEPS = [
     title: 'Ton objectif',
     render: (p) => `
       <p>Quelle course prépares-tu ?</p>
-      ${radio('goal', p.goal, Object.entries(GOALS).map(([k, g]) => [k, g.label, k === 'none' ? 'Progresser sans course précise' : '']))}
-      <label>Date de la course (facultatif) <input type="date" id="raceDate" value="${h(p.raceDate)}"></label>`,
-    read: (p) => { p.goal = checkedRadio('goal') || 'none'; p.raceDate = val('raceDate'); },
+      ${radio('goal', p.goal, Object.entries(GOALS).map(([k, g]) => [k, g.label, k === 'none' ? 'Progresser sans course précise' : k === 'backyard' ? 'Une boucle de 6,7 km toutes les heures, jusqu\'au dernier debout' : '']))}
+      <label>Date de la course (facultatif) <input type="date" id="raceDate" value="${h(p.raceDate)}"></label>
+      <fieldset class="card-inner"><legend>Pour une Backyard ultra</legend>
+        <label>Nombre de boucles visé <input type="number" id="backyardLaps" min="1" max="100" inputmode="numeric" value="${h(p.backyardLaps || 6)}"></label>
+        <label>Temps visé par boucle (min) <input type="number" id="loopMinutes" min="35" max="58" inputmode="numeric" value="${h(p.loopMinutes || 50)}"></label>
+        <p class="small muted">Une boucle de 6,7 km toutes les heures. 50 à 55 min par boucle laisse le temps de manger et de récupérer.</p>
+      </fieldset>`,
+    read: (p) => { p.goal = checkedRadio('goal') || 'none'; p.raceDate = val('raceDate'); p.backyardLaps = val('backyardLaps'); p.loopMinutes = val('loopMinutes'); },
   },
   {
     title: 'Ton historique',

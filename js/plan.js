@@ -7,7 +7,9 @@ export const GOALS = {
   '10k': { label: '10 km', dist: 10000, cap: 55, longCap: 17, taper: 1 },
   semi: { label: 'Semi-marathon', dist: 21097, cap: 65, longCap: 22, taper: 2 },
   marathon: { label: 'Marathon', dist: 42195, cap: 85, longCap: 32, taper: 3 },
+  backyard: { label: 'Backyard ultra', dist: 6706, cap: 90, longCap: 40, taper: 2, loop: true },
 };
+export const LOOP_KM = 6.706;
 
 export const DAY_NAMES = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
 const DAY = 86400000;
@@ -232,6 +234,9 @@ function qualitySession(phase, goalKey, n, weekIdx, P, racePace, profile, lvl) {
   const cd = 'retour au calme 10 min';
   const itbNote = profile.itb ? ' Essuie-glace : évite de forcer en descente et sur les routes en dévers.' : '';
   const raceLabel = GOALS[goalKey]?.label;
+  if (phase === 'affûtage' && goalKey === 'backyard') {
+    return { title: 'Boucle test', km: 9, pace: racePace, desc: `${wu}, puis 1 boucle de 6,7 km à ton rythme de course (${fmtPace(racePace)}/km, côtes en marchant), en testant ta tenue et ton ravitaillement du jour J.` };
+  }
   if (phase === 'affûtage') {
     const r = L(3, 4, 5);
     return { title: 'Rappel d\'allure', km: kmOf(r, r * 90), pace: racePace, work: { kind: 'pace', zone: 'race', reps: r, dist: 1000, pace: racePace, rec: 90, recType: 'trot' }, desc: `${wu}, puis ${r} × 1 km à allure objectif (${fmtPace(racePace)}/km), récup 1'30 en trottinant, ${cd}. On garde le rythme sans se fatiguer.` };
@@ -253,6 +258,15 @@ function qualitySession(phase, goalKey, n, weekIdx, P, racePace, profile, lvl) {
     ? { title: 'VMA longue', km: kmOf((vl[0] * vl[1]) / 1000, vl[0] * 150), pace: P.I, work: { kind: 'pace', zone: 'I', reps: vl[0], dist: vl[1], pace: P.I, rec: 150, recType: 'trot' }, desc: `${wu}, puis ${vl[0]} × ${vl[1]} m à ${fmtPace(P.I)}/km, récup 2'30 trot, ${cd}.${itbNote}` }
     : { title: 'VMA courte', km: kmOf(vc * 0.4, vc * 90), pace: P.R, work: { kind: 'pace', zone: 'R', reps: vc, dist: 400, pace: P.R, rec: 90, recType: 'trot' }, desc: `${wu}, puis ${vc} × 400 m à ${fmtPace(P.R)}/km, récup 1'30 trot, ${cd}.${itbNote}` };
   if (phase === 'développement') return n === 0 ? seuil : vma;
+  if (goalKey === 'backyard') {
+    if (n === 0) {
+      const r = L(4, 6, 8);
+      return { title: 'Côtes en marche active', km: kmOf(r * 0.25, r * 90), pace: null,
+        work: { kind: 'hill', zone: 'hill', reps: r, dur: 120, recType: 'descente' },
+        desc: `${wu}, puis ${r} × 2' de montée en marche rapide (mains sur les cuisses si la pente est raide), redescente en trottinant, ${cd}. En backyard, la marche en côte fait gagner beaucoup d'énergie.${itbNote}` };
+    }
+    return seuil;
+  }
   const specs = {
     '5k': [L(4, 5, 6), 1, 120, 'allure 5 km'],
     '10k': [L(2, 3, 4), 2, 120, 'allure 10 km'],
@@ -292,7 +306,9 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
   }
   if (nWeeks > 24) warnings.push('Course dans plus de 24 semaines : le plan affiche les 24 premières.');
   const shown = Math.min(nWeeks, 24);
-  const racePace = goal.dist ? predictTime(vdot, goal.dist) / (goal.dist / 1000) : null;
+  const loopMin = Number(profile.loopMinutes) || 50;
+  const laps = Math.max(1, Number(profile.backyardLaps) || 6);
+  const racePace = goal.loop ? (loopMin * 60) / LOOP_KM : goal.dist ? predictTime(vdot, goal.dist) / (goal.dist / 1000) : null;
   const status = assessStatus(profile, metrics, checkins, today);
 
   // --- Volume de départ et plafond ---
@@ -316,6 +332,11 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
   explain.push(`Progression : ${prog.label}${priority === 'autres' ? ', réduite car les autres sports sont prioritaires' : ''}, avec une semaine allégée toutes les 4.`);
   explain.push(`Plafond de ce plan : ${Math.round(cap)} km/semaine (au plus 20 % au-dessus de ta plus grosse semaine${maxEver ? ' déclarée' : ' mesurée'} : ${Math.round(ref)} km, et pas plus de +15 km par rapport au départ).`);
   if (goalKey === 'marathon' && cap < 35) warnings.push('Avec ce volume, un marathon sera difficile : envisage d\'abord un semi, ou une date plus lointaine.');
+  if (goal.loop) {
+    explain.push(`Backyard : objectif ${laps} boucle(s) de 6,7 km, chacune en ≈ ${loopMin} min (${fmtPace(racePace)}/km marche comprise), pour garder ${60 - loopMin} min de pause par heure.`);
+    if (racePace < P.E) warnings.push(`Boucles en ${loopMin} min = ${fmtPace(racePace)}/km, plus rapide que ton endurance (${fmtPace(P.E)}/km) : vise plutôt 50-55 min par boucle.`);
+    if (laps * LOOP_KM > cap * 2) warnings.push(`${laps} boucles (${Math.round(laps * LOOP_KM)} km) représentent plus de 2 fois ton plafond hebdomadaire (${Math.round(cap)} km) : c'est ambitieux, garde un objectif intermédiaire en tête.`);
+  }
   if (goalKey === 'semi' && cap < 22) warnings.push('Volume un peu juste pour un semi : vise surtout de le finir confortablement.');
 
   const days = [...(profile.days?.length ? profile.days : [1, 3, 6])].map(Number).sort((a, b) => a - b);
@@ -330,6 +351,7 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
   let v = baseline;
   let longPrev = Math.max(Number(profile.longestRecentKm) || metrics.longest || 0, 4);
   let peak = baseline;
+  let maxSimLoops = 0;
   const weeks = [];
 
   for (let i = 0; i < shown; i++) {
@@ -375,7 +397,7 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
 
     let longKm = 0;
     if (longDay !== null && wDays.includes(longDay)) {
-      longKm = target * (wDays.length <= 3 ? 0.4 : wDays.length === 4 ? 0.35 : 0.3);
+      longKm = target * (wDays.length <= 3 ? 0.4 : wDays.length === 4 ? 0.35 : 0.3) * (goal.loop ? 1.3 : 1); // backyard : sortie longue plus importante, en course-marche
       const easyWeek = deload || weekStatus.level !== 'ok' || mode !== 'normale';
       longKm = Math.min(longKm, goal.longCap, easyWeek ? longPrev * 0.85 * M.long : longPrev + 1.5);
       longKm = Math.max(4, longKm);
@@ -384,7 +406,7 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
 
     const qualities = qDays.map((d, n) => ({ d, s: qualitySession(phase, goalKey, n, i, P, racePace, profile, lvl) }));
     const qKm = qualities.reduce((s, q) => s + q.s.km, 0);
-    const raceKm = raceDay !== null ? Math.round(goal.dist / 100) / 10 : 0;
+    const raceKm = raceDay !== null ? (goal.loop ? Math.round(laps * LOOP_KM * 10) / 10 : Math.round(goal.dist / 100) / 10) : 0;
     let easyDays = wDays.filter((d) => d !== longDay && d !== raceDay && !qDays.includes(d));
     // Trop de jours pour le volume visé : on retire des footings (d'abord ceux qui tombent un jour d'autre sport).
     const minEasy = 4;
@@ -401,7 +423,9 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
       const others = othersOn(profile, d);
       let session;
       if (d === raceDay) {
-        session = { type: 'race', title: `Course : ${goal.label}`, km: raceKm, pace: racePace, desc: `Jour J ! Échauffement 10-15 min (sauf marathon : 5 min), départ prudent puis allure cible ${fmtPace(racePace)}/km. Temps estimé : ${fmtTime(racePace * raceKm)}.` };
+        session = goal.loop
+          ? { type: 'race', loops: laps, loopMin, title: `Backyard : objectif ${laps} boucles`, km: raceKm, pace: racePace, desc: `Jour J ! Une boucle de 6,7 km toutes les heures, chacune en ≈ ${loopMin} min (${fmtPace(racePace)}/km). Marche toutes les côtes dès la première boucle, mange et bois à chaque pause. Objectif : ${laps} boucles (${raceKm} km), et pourquoi pas plus si tout va bien.` }
+          : { type: 'race', title: `Course : ${goal.label}`, km: raceKm, pace: racePace, desc: `Jour J ! Échauffement 10-15 min (sauf marathon : 5 min), départ prudent puis allure cible ${fmtPace(racePace)}/km. Temps estimé : ${fmtTime(racePace * raceKm)}.` };
       } else if (qDays.includes(d)) {
         const q = qualities.find((x) => x.d === d).s;
         session = { type: 'quality', ...q };
@@ -413,11 +437,26 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
         if (profile.itb) desc += ' Essuie-glace : change de côté de route, limite les longues descentes, cadence courte et rapide.';
         const finish = desc.startsWith('Sortie longue :') ? { km: Math.round(longKm * 0.3), pace: racePace, goal: goalKey } : null;
         session = { type: 'long', title: 'Sortie longue', km: Math.round(longKm), pace: P.E, desc, finish };
+        // Backyard : à partir du développement, la sortie longue devient une simulation en boucles.
+        const nLoops = longKm >= 10 ? Math.round(longKm / LOOP_KM) : 0;
+        if (goal.loop && !['foncier', 'affûtage'].includes(phase) && nLoops >= 2 && !deload && mode === 'normale') {
+          maxSimLoops = Math.max(maxSimLoops, nLoops);
+          session = { type: 'long', loops: nLoops, loopMin, title: `Simulation backyard : ${nLoops} boucles`, km: Math.round(nLoops * LOOP_KM), pace: racePace,
+            desc: `${nLoops} boucles d'environ 6,7 km, départ toutes les heures. Chaque boucle en ≈ ${loopMin} min (${fmtPace(racePace)}/km), en marchant les côtes. Pendant la pause : mange, bois, change ce qui te gêne, et repars à l'heure pile.${profile.itb ? ' Essuie-glace : descentes au pas si le genou tire.' : ''}` };
+        } else if (goal.loop) {
+          session.desc += ' Backyard : entraîne-toi à marcher 1 min toutes les 10 min et à manger en courant.';
+        }
       } else if (easyDays.includes(d)) {
         const recovery = qDays.includes((d + 6) % 7) || hard.has(d) || hard.has((d + 6) % 7) || weekStatus.level === 'protection';
         const strides = !recovery && !stridesGiven && phase !== 'affûtage' && weekStatus.level === 'ok';
         if (strides) stridesGiven = true;
-        const km = Math.round(recovery ? Math.max(minEasy, easyKm * 0.8) : easyKm);
+        const b2b = goal.loop && phase === 'spécifique' && !deload && mode === 'normale' && longDay != null && (d + 1) % 7 === longDay && !recovery;
+        const km = Math.round(recovery ? Math.max(minEasy, easyKm * 0.8) : b2b ? Math.max(easyKm, Math.min(longKm * 0.5, easyKm * 1.5)) : easyKm);
+        if (b2b) {
+          session = { type: 'easy', title: 'Sortie veille (enchaînement)', km, pace: P.E, desc: `Footing long et facile (${fmtPace(P.E)}-${fmtPace(P.Eslow)}/km) la veille de ta simulation : tu apprends à courir sur des jambes déjà fatiguées, comme en backyard.` };
+          out.push({ date, ymd: ymd(date), session, others, routines: [] });
+          continue;
+        }
         session = recovery
           ? { type: 'easy', recovery: true, title: 'Footing récupération', km, pace: P.Eslow, desc: `Très facile, en aisance respiratoire totale (${fmtPace(P.Eslow)}/km ou plus lent).` }
           : { type: 'easy', strides, title: 'Endurance fondamentale', km, pace: P.E, desc: `Footing en endurance fondamentale (${fmtPace(P.E)}-${fmtPace(P.Eslow)}/km), tu dois pouvoir parler.${strides ? ' Termine par 6 lignes droites de 80 m en accélération progressive.' : ''}` };
@@ -461,5 +500,9 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
     });
   }
 
+  if (goal.loop && raceDate) {
+    if (maxSimLoops) explain.push(`Ta plus longue simulation : ${maxSimLoops} boucles. En course, l'adrénaline et les pauses permettent souvent d'en faire 2 à 3 fois plus.`);
+    if (laps > Math.max(maxSimLoops, 1) * 3) warnings.push(`Objectif de ${laps} boucles ambitieux : avec ton volume, ta plus longue simulation fera ${maxSimLoops || 1} boucle(s). Un objectif de ${Math.max(2, (maxSimLoops || 1) * 3)} boucles serait plus raisonnable pour une première.`);
+  }
   return { vdot, vdotSource, paces: P, racePace, goal, goalKey, raceDate, status, weeks, warnings, explain, baseline, cap };
 }
