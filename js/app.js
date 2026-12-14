@@ -1,0 +1,388 @@
+import * as strava from './strava.js';
+import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, addDays, isRun } from './plan.js';
+import { EXERCISES, ROUTINES } from './exercises.js';
+import { fmtPace, fmtTime, predictTime } from './vdot.js';
+import { planToIcs, downloadIcs } from './ics.js';
+
+// ---------- État ----------
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+const DEFAULT_PROFILE = {
+  goal: '10k', raceDate: '', days: [1, 3, 5, 6], longDay: 6,
+  itb: true, sciatique: true, vdotOverride: '', minWeeklyKm: 12,
+  reminderTime: '07:30', notifications: false,
+};
+let profile = { ...DEFAULT_PROFILE, ...load('profile', {}) };
+let checkins = load('checkins', {});
+let done = load('done', {});
+let tab = location.hash.slice(1) || 'today';
+let plan, metrics, acts;
+const $ = (s) => document.querySelector(s);
+const h = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function toast(msg, isError = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (isError ? ' error' : '');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (t.className = 'toast'), 4000);
+}
+
+function recompute() {
+  acts = strava.getCachedActivities();
+  metrics = analyze(acts.items);
+  plan = buildPlan(profile, metrics, checkins);
+}
+
+const runsOn = (date) => metrics.runs.filter((r) => ymd(r.date) === date);
+const allDays = () => plan.weeks.flatMap((w) => w.days);
+
+// ---------- Rendu ----------
+const TYPE_CLASS = { quality: 'q', long: 'l', easy: 'e', rest: 'r', race: 'race' };
+const PHASE_TXT = {
+  foncier: 'Foncier : construire l\'endurance et la régularité',
+  développement: 'Développement : seuil et VMA',
+  spécifique: 'Spécifique : travail à l\'allure de course',
+  affûtage: 'Affûtage : on réduit le volume pour arriver frais',
+};
+
+function sessionCard(day, big = false) {
+  const s = day.session;
+  const runs = runsOn(day.ymd);
+  const doneKm = runs.reduce((t, r) => t + r.distance / 1000, 0);
+  return `
+    <div class="session ${TYPE_CLASS[s.type]} ${big ? 'big' : ''}">
+      <div class="session-head">
+        <span class="badge">${h(s.title)}</span>
+        ${s.km ? `<span class="km">${s.km} km</span>` : ''}
+      </div>
+      ${big ? `<p>${h(s.desc)}</p>` : ''}
+      ${runs.length ? `<div class="strava-done">✔ Strava : ${doneKm.toFixed(1)} km · ${runs.map((r) => `${h(r.name)} (${fmtPace(r.moving_time / (r.distance / 1000))}/km)`).join(', ')}</div>` : ''}
+    </div>`;
+}
+
+function routineBlock(day, rid) {
+  const r = ROUTINES[rid];
+  const state = done[day.ymd]?.[rid] || {};
+  const n = r.ex.filter((e) => state[e]).length;
+  const complete = n === r.ex.length;
+  return `
+    <details class="routine ${complete ? 'complete' : ''}">
+      <summary>
+        <span>${r.icon} ${h(r.name)} <small>${r.duration}</small></span>
+        <span class="progress">${n}/${r.ex.length}</span>
+      </summary>
+      <ul class="exlist">
+        ${r.ex.map((e) => {
+          const x = EXERCISES[e];
+          return `<li>
+            <label class="check">
+              <input type="checkbox" data-day="${day.ymd}" data-routine="${rid}" data-ex="${e}" ${state[e] ? 'checked' : ''}>
+              <span><b>${h(x.name)}</b> <em>${h(x.dose)}</em></span>
+            </label>
+            <details class="howto"><summary>Comment faire</summary><p>${h(x.how)}</p><p class="tip">💡 ${h(x.tip)}</p></details>
+          </li>`;
+        }).join('')}
+      </ul>
+      <button class="ghost small" data-all="${day.ymd}|${rid}">${complete ? 'Tout décocher' : 'Tout cocher'}</button>
+    </details>`;
+}
+
+function statusBanner() {
+  const st = plan.status;
+  if (!st.reasons.length && !plan.warnings.length) return '';
+  const cls = st.level === 'protection' ? 'danger' : st.level === 'prudence' ? 'warn' : 'info';
+  return `<div class="banner ${cls}">
+    ${st.level !== 'ok' ? `<b>${st.level === 'protection' ? '🛑 Mode protection' : '⚠️ Mode prudence'}</b>` : ''}
+    <ul>${[...st.reasons, ...plan.warnings].map((r) => `<li>${h(r)}</li>`).join('')}</ul>
+    ${st.maxPain >= 5 ? '<p class="small">Si la douleur irradie sous le genou, s\'accompagne d\'engourdissement, de perte de force ou ne diminue pas en quelques jours, consulte un médecin ou un kiné.</p>' : ''}
+  </div>`;
+}
+
+function checkinCard(date) {
+  const c = checkins[date] || {};
+  const slider = (key, label, max) => `
+    <label class="slider">${label} <output>${c[key] ?? 0}</output>/${max}
+      <input type="range" min="0" max="${max}" value="${c[key] ?? 0}" data-checkin="${key}">
+    </label>`;
+  return `<section class="card">
+    <h3>Comment tu te sens aujourd'hui ?</h3>
+    ${profile.itb ? slider('itb', 'Douleur genou externe (essuie-glace)', 10) : ''}
+    ${profile.sciatique ? slider('sciatique', 'Douleur sciatique', 10) : ''}
+    ${slider('fatigue', 'Fatigue', 5)}
+    <p class="small muted">Le plan s'adapte : douleur ≥ 3 → moins d'intensité ; ≥ 5 → mode protection.</p>
+  </section>`;
+}
+
+function renderToday() {
+  const today = ymd(new Date());
+  const days = allDays();
+  const idx = days.findIndex((d) => d.ymd === today);
+  const day = days[idx];
+  const tomorrow = days[idx + 1];
+  const week = plan.weeks[0];
+  return `
+    ${statusBanner()}
+    <section class="card">
+      <div class="row between"><h2>${DAY_NAMES[(new Date().getDay() + 6) % 7]} ${new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}</h2>
+      <span class="pill">${h(week.phase)}${week.deload ? ' · allègement' : ''}</span></div>
+      ${sessionCard(day, true)}
+      ${day.session.pace ? `<p class="small muted">Allure cible : <b>${fmtPace(day.session.pace)}/km</b></p>` : ''}
+    </section>
+    <section class="card">
+      <h3>Renfo & mobilité du jour</h3>
+      ${day.routines.length ? day.routines.map((r) => routineBlock(day, r)).join('') : '<p class="muted">Rien de prévu aujourd\'hui.</p>'}
+    </section>
+    ${checkinCard(today)}
+    ${tomorrow ? `<section class="card"><h3>Demain</h3>${sessionCard(tomorrow)}<p class="small muted">${tomorrow.routines.map((r) => ROUTINES[r].icon + ' ' + ROUTINES[r].name).join(' · ')}</p></section>` : ''}
+  `;
+}
+
+function renderWeek() {
+  const today = ymd(new Date());
+  return `${statusBanner()}` + plan.weeks.map((w, i) => {
+    const doneKm = w.days.reduce((s, d) => s + runsOn(d.ymd).reduce((t, r) => t + r.distance / 1000, 0), 0);
+    return `
+    <details class="card week" ${i < 2 ? 'open' : ''}>
+      <summary>
+        <div><b>Semaine du ${w.start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</b>
+        <div class="small muted">${h(PHASE_TXT[w.phase])}${w.deload ? ' · semaine d\'allègement' : ''}</div></div>
+        <span class="km">${i === 0 ? `${doneKm.toFixed(0)} / ` : ''}${w.targetKm} km</span>
+      </summary>
+      ${w.days.map((d) => `
+        <div class="dayrow ${d.ymd === today ? 'today' : ''} ${d.ymd < today ? 'past' : ''}">
+          <div class="dname">${DAY_NAMES[(d.date.getDay() + 6) % 7].slice(0, 3)} ${d.date.getDate()}</div>
+          <div class="dbody">
+            <details><summary>${sessionCard(d)}</summary><p class="small">${h(d.session.desc)}</p></details>
+            <div class="small muted">${d.routines.map((r) => `${ROUTINES[r].icon} ${ROUTINES[r].name}`).join(' · ')}</div>
+          </div>
+        </div>`).join('')}
+    </details>`;
+  }).join('');
+}
+
+function renderExercises() {
+  const used = new Set(Object.values(ROUTINES).flatMap((r) => r.ex));
+  const extra = Object.keys(EXERCISES).filter((e) => !used.has(e));
+  const list = (ids) => ids.map((e) => {
+    const x = EXERCISES[e];
+    return `<details class="exo"><summary><b>${h(x.name)}</b> <em>${h(x.dose)}</em>${x.caution ? ' ⚠️' : ''}</summary><p>${h(x.how)}</p><p class="tip">💡 ${h(x.tip)}</p></details>`;
+  }).join('');
+  return `
+    <div class="banner info small">Exercices de prévention classiques, à faire sans douleur. ⚠️ = à adapter selon tes symptômes. En cas de douleur qui descend dans la jambe, d'engourdissement ou de faiblesse, fais valider le programme par un kiné.</div>
+    ${Object.entries(ROUTINES).map(([id, r]) => `<section class="card"><h3>${r.icon} ${h(r.name)} <small class="muted">${r.duration}</small></h3>${list(r.ex)}</section>`).join('')}
+    ${extra.length ? `<section class="card"><h3>Optionnel</h3>${list(extra)}</section>` : ''}`;
+}
+
+function renderStats() {
+  const w = metrics.weeks;
+  const max = Math.max(...w.map((x) => x.km), 1);
+  const P = plan.paces;
+  const preds = [['5 km', 5000], ['10 km', 10000], ['Semi', 21097], ['Marathon', 42195]];
+  const acwr = metrics.acwr;
+  const acwrTxt = acwr == null ? '–' : `${Math.round(acwr * 100)} %`;
+  const acwrState = acwr == null ? '' : acwr > 1.5 ? '⚠️ trop rapide' : acwr > 1.3 ? '↗ en hausse' : acwr < 0.8 ? '↘ en baisse' : '✔ stable';
+  return `
+    ${acts.demo ? '<div class="banner warn">Données de démonstration : connecte Strava dans les réglages pour utiliser tes vraies courses.</div>' : ''}
+    <section class="card">
+      <h3>Volume hebdomadaire (km)</h3>
+      <div class="bars" role="img" aria-label="Kilomètres par semaine sur 12 semaines">
+        ${w.map((x) => `<div class="bar ${x.current ? 'current' : ''}" title="Semaine du ${x.start.toLocaleDateString('fr-FR')} : ${x.km.toFixed(1)} km, ${x.count} sorties">
+          <span class="val">${x.km >= 1 ? Math.round(x.km) : ''}</span>
+          <div class="fill" style="height:${(x.km / max) * 100}%"></div>
+          <span class="lbl">${x.start.getDate()}/${x.start.getMonth() + 1}</span></div>`).join('')}
+      </div>
+      <p class="small muted">La dernière barre est la semaine en cours.</p>
+    </section>
+    <section class="card grid2">
+      <div class="stat"><span>Moyenne 4 sem.</span><b>${metrics.avg4.toFixed(1)} km</b></div>
+      <div class="stat"><span>Sorties / sem.</span><b>${metrics.runsPerWeek.toFixed(1)}</b></div>
+      <div class="stat"><span>Plus longue (28 j)</span><b>${metrics.longest.toFixed(1)} km</b></div>
+      <div class="stat"><span>Charge 7 j vs moyenne</span><b>${acwrTxt}</b><small>${acwrState}</small></div>
+    </section>
+    <section class="card">
+      <h3>Forme estimée : VDOT ${plan.vdot.toFixed(1)}</h3>
+      <p class="small muted">${profile.vdotOverride ? 'Valeur saisie manuellement.' : metrics.vdotSource ? `D'après « ${h(metrics.vdotSource.name)} » du ${metrics.vdotSource.date.toLocaleDateString('fr-FR')} (${(metrics.vdotSource.distance / 1000).toFixed(1)} km en ${fmtTime(metrics.vdotSource.moving_time)}).` : 'Valeur par défaut : pas assez de données.'}</p>
+      <table>
+        <tr><th>Allure</th><th>min/km</th><th>Usage</th></tr>
+        <tr><td>Récupération</td><td>${fmtPace(P.Eslow)}</td><td>footings de récup</td></tr>
+        <tr><td>Endurance (E)</td><td>${fmtPace(P.Efast)} – ${fmtPace(P.E)}</td><td>footings, sortie longue</td></tr>
+        <tr><td>Marathon (M)</td><td>${fmtPace(P.M)}</td><td>allure spécifique</td></tr>
+        <tr><td>Seuil (T)</td><td>${fmtPace(P.T)}</td><td>blocs de 10-20'</td></tr>
+        <tr><td>VMA (I)</td><td>${fmtPace(P.I)}</td><td>800 m – 1000 m</td></tr>
+        <tr><td>Vitesse (R)</td><td>${fmtPace(P.R)}</td><td>200 – 400 m</td></tr>
+      </table>
+      <h3>Temps estimés</h3>
+      <div class="grid2">${preds.map(([l, d]) => `<div class="stat"><span>${l}</span><b>${fmtTime(predictTime(plan.vdot, d))}</b></div>`).join('')}</div>
+    </section>`;
+}
+
+function renderSettings() {
+  const cfg = strava.getConfig();
+  const tok = strava.getTokens();
+  const ath = tok?.athlete;
+  return `
+    <section class="card">
+      <h3>Strava</h3>
+      ${strava.isConnected()
+        ? `<p>Connecté${ath ? ` en tant que <b>${h(ath.firstname)} ${h(ath.lastname)}</b>` : ''}. Dernière synchro : ${acts.syncedAt ? new Date(acts.syncedAt).toLocaleString('fr-FR') : 'jamais'}.</p>
+           <div class="row"><button id="sync">Synchroniser</button><button class="ghost" id="disconnect">Déconnecter</button></div>`
+        : `<p class="small">1. Crée une application sur <a href="https://www.strava.com/settings/api" target="_blank" rel="noopener">strava.com/settings/api</a> avec comme <i>Authorization Callback Domain</i> : <code>${h(location.hostname)}</code><br>2. Colle ici le Client ID et le Client Secret.</p>
+           <label>Client ID <input id="clientId" value="${h(cfg.clientId)}" inputmode="numeric"></label>
+           <label>Client Secret <input id="clientSecret" type="password" value="${h(cfg.clientSecret)}"></label>
+           <div class="row"><button id="connect">Se connecter à Strava</button><button class="ghost" id="demo">Essayer avec des données de démo</button></div>
+           <p class="small muted">Les identifiants restent uniquement sur cet appareil (stockage local du navigateur).</p>`}
+    </section>
+    <section class="card">
+      <h3>Objectif</h3>
+      <label>Course visée <select id="goal">${Object.entries(GOALS).map(([k, g]) => `<option value="${k}" ${profile.goal === k ? 'selected' : ''}>${g.label}</option>`).join('')}</select></label>
+      <label>Date de la course <input type="date" id="raceDate" value="${h(profile.raceDate)}"></label>
+      <p class="small muted">Sans date, le plan tourne en cycles de 4 semaines (3 de progression + 1 d'allègement).</p>
+      <fieldset><legend>Jours où tu peux courir</legend>
+        <div class="days">${DAY_NAMES.map((d, i) => `<label class="chip"><input type="checkbox" data-day="${i}" ${profile.days.includes(i) ? 'checked' : ''}>${d.slice(0, 3)}</label>`).join('')}</div>
+      </fieldset>
+      <label>Jour de la sortie longue <select id="longDay">${DAY_NAMES.map((d, i) => `<option value="${i}" ${Number(profile.longDay) === i ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
+    </section>
+    <section class="card">
+      <h3>Points de vigilance</h3>
+      <label class="check"><input type="checkbox" id="itb" ${profile.itb ? 'checked' : ''}> Syndrome de l'essuie-glace (bandelette ilio-tibiale)</label>
+      <label class="check"><input type="checkbox" id="sciatique" ${profile.sciatique ? 'checked' : ''}> Sciatique / lombaires</label>
+    </section>
+    <section class="card">
+      <h3>Réglages avancés</h3>
+      <label>VDOT manuel (laisse vide pour l'estimer depuis Strava) <input id="vdotOverride" type="number" step="0.5" min="25" max="85" value="${h(profile.vdotOverride)}"></label>
+      <label>Volume minimum de départ (km/sem.) <input id="minWeeklyKm" type="number" min="5" max="100" value="${h(profile.minWeeklyKm)}"></label>
+    </section>
+    <section class="card">
+      <h3>Rappels</h3>
+      <label>Heure du rappel <input type="time" id="reminderTime" value="${h(profile.reminderTime)}"></label>
+      <label class="check"><input type="checkbox" id="notifications" ${profile.notifications ? 'checked' : ''}> Notifications de l'appli (quand elle est ouverte ou installée)</label>
+      <button id="ics">📅 Exporter le plan vers mon agenda (.ics)</button>
+      <p class="small muted">Le plus fiable : importe le fichier .ics dans Google Agenda ou Apple Calendrier, chaque jour aura un rappel à l'heure choisie. Ré-exporte après un changement de plan (les anciens événements sont remplacés).</p>
+    </section>`;
+}
+
+function render() {
+  recompute();
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  const views = { today: renderToday, week: renderWeek, exercises: renderExercises, stats: renderStats, settings: renderSettings };
+  $('#main').innerHTML = !acts.items.length && tab !== 'settings' && tab !== 'exercises'
+    ? `<section class="card"><h2>Bienvenue 👋</h2><p>Connecte ton compte Strava pour que le plan s'appuie sur tes vraies données, ou essaie avec des données de démo.</p><button data-go="settings">Configurer</button></section>`
+    : views[tab]();
+}
+
+// ---------- Événements ----------
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  if (t.dataset.tab || t.dataset.go) { tab = t.dataset.tab || t.dataset.go; location.hash = tab; render(); window.scrollTo(0, 0); return; }
+  if (t.dataset.all) {
+    const [day, rid] = t.dataset.all.split('|');
+    const st = (done[day] ||= {})[rid] ||= {};
+    const all = ROUTINES[rid].ex.every((x) => st[x]);
+    ROUTINES[rid].ex.forEach((x) => (st[x] = !all));
+    save('done', done); render(); return;
+  }
+  switch (t.id) {
+    case 'connect': {
+      const clientId = $('#clientId').value.trim(), clientSecret = $('#clientSecret').value.trim();
+      if (!clientId || !clientSecret) return toast('Renseigne le Client ID et le Client Secret.', true);
+      strava.setConfig({ clientId, clientSecret });
+      strava.authorize(); break;
+    }
+    case 'demo': strava.setCachedActivities(strava.demoActivities()); tab = 'today'; render(); toast('Données de démo chargées.'); break;
+    case 'sync': await doSync(true); break;
+    case 'disconnect': if (confirm('Déconnecter Strava ?')) { strava.disconnect(); render(); } break;
+    case 'ics': downloadIcs(planToIcs(plan, profile.reminderTime)); break;
+  }
+});
+
+document.addEventListener('change', async (e) => {
+  const t = e.target;
+  if (t.dataset.ex) {
+    const st = (done[t.dataset.day] ||= {})[t.dataset.routine] ||= {};
+    st[t.dataset.ex] = t.checked;
+    save('done', done);
+    const open = [...document.querySelectorAll('details[open]')].map((d) => d.querySelector('summary')?.textContent);
+    render();
+    document.querySelectorAll('details').forEach((d) => { if (open.includes(d.querySelector('summary')?.textContent)) d.open = true; });
+    return;
+  }
+  if (t.dataset.checkin) {
+    const day = ymd(new Date());
+    (checkins[day] ||= {})[t.dataset.checkin] = Number(t.value);
+    save('checkins', checkins); render(); return;
+  }
+  if (t.closest('.days')) {
+    profile.days = [...document.querySelectorAll('.days input:checked')].map((i) => Number(i.dataset.day));
+  } else if (['goal', 'raceDate', 'longDay', 'vdotOverride', 'minWeeklyKm', 'reminderTime'].includes(t.id)) {
+    profile[t.id] = t.id === 'longDay' ? Number(t.value) : t.value;
+  } else if (['itb', 'sciatique'].includes(t.id)) {
+    profile[t.id] = t.checked;
+  } else if (t.id === 'notifications') {
+    if (t.checked) {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { t.checked = false; return toast('Notifications refusées par le navigateur.', true); }
+    }
+    profile.notifications = t.checked;
+  } else return;
+  save('profile', profile);
+  toast('Plan mis à jour.');
+  render();
+});
+
+document.addEventListener('input', (e) => {
+  if (e.target.dataset.checkin) e.target.previousElementSibling.textContent = e.target.value;
+});
+
+async function doSync(manual = false) {
+  if (!strava.isConnected()) return;
+  try {
+    $('#syncing').hidden = false;
+    const v = await strava.sync();
+    if (manual) toast(`${v.items.filter(isRun).length} courses récupérées.`);
+    render();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    $('#syncing').hidden = true;
+  }
+}
+
+// ---------- Rappels ----------
+async function checkReminder() {
+  if (!profile.notifications || Notification.permission !== 'granted') return;
+  const now = new Date();
+  const today = ymd(now);
+  const [hh, mm] = profile.reminderTime.split(':').map(Number);
+  if (now.getHours() * 60 + now.getMinutes() < hh * 60 + mm) return;
+  if (load('lastNotified') === today) return;
+  const day = allDays().find((d) => d.ymd === today);
+  if (!day) return;
+  const pending = day.routines.filter((r) => !ROUTINES[r].ex.every((x) => done[today]?.[r]?.[x]));
+  const ranToday = runsOn(today).length > 0;
+  if (day.session.type === 'rest' && !pending.length) return;
+  const parts = [];
+  if (day.session.type !== 'rest' && !ranToday) parts.push(`${day.session.title}${day.session.km ? ` (${day.session.km} km)` : ''}`);
+  parts.push(...pending.map((r) => ROUTINES[r].name));
+  if (!parts.length) return;
+  save('lastNotified', today);
+  const reg = await navigator.serviceWorker?.ready;
+  const opts = { body: parts.join(' · '), icon: 'icon.svg', tag: 'daily' };
+  reg ? reg.showNotification('Au programme aujourd\'hui', opts) : new Notification('Au programme aujourd\'hui', opts);
+}
+
+// ---------- Démarrage ----------
+(async function init() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  try {
+    if (await strava.handleCallback()) { toast('Strava connecté !'); await doSync(true); tab = 'today'; }
+  } catch (err) { toast(err.message, true); }
+  render();
+  const { syncedAt, demo } = strava.getCachedActivities();
+  if (strava.isConnected() && !demo && Date.now() - syncedAt > 3600e3) doSync();
+  checkReminder();
+  setInterval(checkReminder, 60e3);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); checkReminder(); } });
+})();
