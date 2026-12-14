@@ -17,6 +17,19 @@ function upperGroup(list, key) {
   return list.filter((x) => key(x) > cut);
 }
 
+/** Écarte les tours qui ont la bonne durée mais ne sont pas des efforts :
+ *  en côte, ceux qui ne montent pas ; partout, ceux nettement plus lents que les autres efforts. */
+function consistent(list, work) {
+  let out = list;
+  if (work?.kind === 'hill' && out.some((x) => x.elev >= 3)) out = out.filter((x) => x.elev >= 2);
+  const speeds = out.map((x) => x.speed).filter((v) => v > 0).sort((a, b) => a - b);
+  if (speeds.length >= 3) {
+    const med = speeds[Math.floor(speeds.length / 2)];
+    out = out.filter((x) => !x.speed || x.speed >= med * 0.8);
+  }
+  return out;
+}
+
 function workIntervals(detail, work) {
   const ivs = (detail?.intervals || []).filter((x) => x.time > 0);
   if (!ivs.length) return [];
@@ -33,7 +46,7 @@ function workIntervals(detail, work) {
   if (w.length >= 3 && work?.reps && w.length >= work.reps * 1.4) {
     // 1) Chaque tour proche de la répétition prévue (durée ou distance) est un effort.
     const near = (x) => (work.dist ? Math.abs(x.dist - work.dist) / work.dist < 0.3 : Math.abs(x.time - repTime) / repTime < 0.5);
-    const byTarget = w.filter(near);
+    const byTarget = consistent(w.filter(near), work);
     if (byTarget.length >= work.reps * 0.5 && byTarget.length <= work.reps * 1.4) return byTarget;
     // 2) Alternance stricte : on garde la moitié (paire ou impaire) la plus proche de la cible.
     const even = w.filter((_, i) => i % 2 === 0), odd = w.filter((_, i) => i % 2 === 1);
@@ -154,7 +167,7 @@ export function sessionFeedback(planned, runs, detail, P, profile, feeling) {
           advice.push('Si c\'était un jour sans, pas d\'inquiétude. Si ça se répète, tes allures sont peut-être trop ambitieuses : ajuste tes records dans le questionnaire.');
         }
       }
-      if (w.kind === 'hill' && n >= 3 && reps[0].hr && reps[n - 1].hr) {
+      if (w.kind === 'hill' && n >= 3 && reps[0].hr && reps[n - 1].hr && Math.abs(reps[n - 1].hr - reps[0].hr) >= 3) {
         good.push(`Fréquence cardiaque : ${Math.round(reps[0].hr)} → ${Math.round(reps[n - 1].hr)} bpm de la première à la dernière côte.`);
       }
     }
