@@ -198,3 +198,8 @@ nav button.active { color: var(--accent); }
 .card > .when { margin: 0 0 6px; }
 .exo.avoided summary b { text-decoration: line-through; color: var(--muted); }
 .ko { color: var(--danger); }
+.raw { margin: 8px 0; font-size: .8rem; }
+.raw summary { color: var(--accent); font-weight: 600; }
+.raw table { font-size: .78rem; margin-top: 6px; }
+.raw th, .raw td { padding: 3px 2px; }
+.raw tr.used td { font-weight: 700; }

@@ -75,6 +75,10 @@ function feedbackCard(date, fallback, title = 'Retour sur ta séance') {
     <p><b>${h(fb.verdict)}</b></p>
     <ul class="fb">${fb.good.map((x) => `<li class="ok">✔ ${h(x)}</li>`).join('')}${fb.warn.map((x) => `<li class="ko">⚠️ ${h(x)}</li>`).join('')}</ul>
     ${fb.advice.length ? `<div class="advice">${fb.advice.map((x) => `<p>💡 ${h(x)}</p>`).join('')}</div>` : ''}
+    ${fb.raw?.length ? `<details class="raw"><summary>Données des tours (${fb.raw.length})</summary>
+      <table><tr><th></th><th>Durée</th><th>Dist.</th><th>Allure</th><th>D+</th><th>FC</th><th>Type</th></tr>
+      ${fb.raw.map((x) => `<tr class="${fb.used.includes(x) ? 'used' : ''}"><td>${fb.used.includes(x) ? '🔥' : ''}</td><td>${Math.round(x.time)} s</td><td>${Math.round(x.dist)} m</td><td>${x.speed ? fmtPace(1000 / x.speed) : '–'}</td><td>${Math.round(x.elev || 0)}</td><td>${x.hr ? Math.round(x.hr) : '–'}</td><td>${h(x.type || '–')}</td></tr>`).join('')}
+      </table><p class="small muted">🔥 = tours comptés comme efforts.</p></details>` : ''}
     <p class="small muted">Ton ressenti :</p>
     <div class="feel">${Object.entries(FEELINGS).map(([n, l]) => `<button class="ghost small ${feelings[date] === Number(n) ? 'on' : ''}" data-feel="${date}|${n}">${l}</button>`).join('')}</div>
   </section>`;

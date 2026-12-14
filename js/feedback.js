@@ -30,10 +30,18 @@ function workIntervals(detail, work) {
   if (work?.kind === 'hill') w = w.filter((x) => x.time >= 10);
 
   // Tours manuels début/fin d'effort : efforts et récupérations alternent.
-  // On garde le groupe qui monte le plus (côtes) ou qui va le plus vite (fractions sur le plat).
-  if (w.length >= 3 && (!work?.reps || w.length >= work.reps * 1.5)) {
-    const climbs = work?.kind === 'hill' && w.some((x) => x.elev > 2);
-    // Dénivelé par seconde (la redescente n'en a pas) ; sinon vitesse.
+  if (w.length >= 3 && work?.reps && w.length >= work.reps * 1.4) {
+    // 1) Chaque tour proche de la répétition prévue (durée ou distance) est un effort.
+    const near = (x) => (work.dist ? Math.abs(x.dist - work.dist) / work.dist < 0.3 : Math.abs(x.time - repTime) / repTime < 0.5);
+    const byTarget = w.filter(near);
+    if (byTarget.length >= work.reps * 0.5 && byTarget.length <= work.reps * 1.4) return byTarget;
+    // 2) Alternance stricte : on garde la moitié (paire ou impaire) la plus proche de la cible.
+    const even = w.filter((_, i) => i % 2 === 0), odd = w.filter((_, i) => i % 2 === 1);
+    const miss = (g) => g.reduce((s, x) => s + (work.dist ? Math.abs(x.dist - work.dist) / work.dist : Math.abs(x.time - repTime) / repTime), 0) / g.length;
+    const best = miss(even) <= miss(odd) ? even : odd;
+    if (Math.abs(miss(even) - miss(odd)) > 0.3) return best;
+    // 3) Dernier recours : le groupe qui monte le plus (côtes) ou qui va le plus vite.
+    const climbs = work.kind === 'hill' && w.some((x) => x.elev > 2);
     w = climbs ? upperGroup(w, (x) => x.elev / x.time) : upperGroup(w, (x) => x.speed);
   } else if (!(typed.length && recTyped) && w.length >= 4) {
     const avg = w.reduce((s, x) => s + x.speed, 0) / w.length;
@@ -156,7 +164,7 @@ export function sessionFeedback(planned, runs, detail, P, profile, feeling) {
     advice.push('Récupère : 2-3 jours sans intensité, et refais le questionnaire pour choisir ton prochain objectif.');
   }
 
-  return finish(score, good, warn, advice, feeling, planned);
+  return { ...finish(score, good, warn, advice, feeling, planned), raw: detail?.intervals || [], used: planned.work ? workIntervals(detail, planned.work) : [] };
 }
 
 function finish(score, good, warn, advice, feeling, planned) {
