@@ -358,3 +358,5 @@ button.bar { margin: 0; padding: 0; background: none; border-radius: 6px; color:
 .wk-day { width: 52px; flex: none; font-size: .82rem; color: var(--muted); font-weight: 600; }
 .wk-name { flex: 1; display: flex; flex-direction: column; font-size: .92rem; }
 .wk-name small { color: var(--muted); font-size: .8rem; }
+.opt.wide, .opt.off { width: 100%; margin-top: 8px; }
+.opt { text-align: left; }

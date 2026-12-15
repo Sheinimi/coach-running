@@ -348,7 +348,32 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
   const maxQ = profile.maxQuality === '' || profile.maxQuality == null || profile.maxQuality === 'auto' ? 9 : Number(profile.maxQuality);
   if (hardCount) explain.push(`${hardCount} séance(s) intense(s) d'autres sports par semaine : pas de fractionné ces jours-là ni le lendemain${priority === 'autres' || (priority === 'equilibre' && hardCount >= 3) ? ', et une séance de qualité en moins en course' : ''}.`);
 
+  // --- Plan ancré sur sa date de départ : la progression suit le calendrier et ce que tu as vraiment couru ---
+  const startWk = profile.planStart ? startOfWeek(new Date(profile.planStart + 'T00:00')) : wk0;
+  const elapsed = Math.max(0, Math.min(104, Math.round((wk0 - startWk) / (7 * DAY))));
+  const doneKm = Object.fromEntries((metrics.weeks || []).map((w) => [ymd(w.start), w.km]));
+  /** Volume de la semaine suivante selon la part de l'objectif réellement courue. */
+  const adapt = (vol, ratio) => (ratio >= 0.8 ? Math.min(cap, vol * (1 + rate)) : ratio >= 0.5 ? vol : Math.max(Math.min(8, baseline), vol * 0.9));
   let v = baseline;
+  let prevRatio = 1;
+  let lastPast = null;
+  for (let g = 0; g < elapsed; g++) {
+    const st = addDays(startWk, 7 * g);
+    const dl = g % 4 === 3;
+    if (!dl && g > 0) v = adapt(v, prevRatio);
+    const tgt = (dl ? v * 0.75 : v) * (WEEK_MODES[profile.weekModes?.[ymd(st)]]?.factor ?? 1);
+    const done = doneKm[ymd(st)];
+    // 1re semaine souvent partielle (questionnaire rempli en cours de semaine) : elle ne freine pas la progression.
+    prevRatio = g === 0 || done == null || tgt <= 0 ? 1 : done / tgt;
+    lastPast = { tgt, done, ratio: prevRatio, first: g === 0 };
+  }
+  if (elapsed) {
+    explain.push(`Semaine ${elapsed + 1} de ton plan (commencé le ${startWk.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}).`);
+    if (lastPast && !lastPast.first && lastPast.done != null) {
+      const pct = Math.round(lastPast.ratio * 100);
+      explain.push(`Semaine dernière : ${lastPast.done.toFixed(0)} km courus sur ${Math.round(lastPast.tgt)} prévus (${pct} %) → ${elapsed % 4 === 3 ? 'semaine allégée prévue de toute façon' : pct >= 80 ? 'le volume progresse' : pct >= 50 ? 'on garde le même volume' : 'le volume baisse un peu pour reprendre en douceur'}.`);
+    }
+  }
   let longPrev = Math.max(Number(profile.longestRecentKm) || metrics.longest || 0, 4);
   let peak = baseline;
   let maxSimLoops = 0;
@@ -360,11 +385,12 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
     const fromEnd = nWeeks - 1 - i;
     const mode = WEEK_MODES[profile.weekModes?.[ymd(start)]] ? profile.weekModes[ymd(start)] : 'normale';
     const M = WEEK_MODES[mode];
-    const deload = phase !== 'affûtage' && i % 4 === 3;
+    const gw = elapsed + i; // n° de semaine depuis le début du plan
+    const deload = phase !== 'affûtage' && gw % 4 === 3;
     let target;
     if (phase === 'affûtage') target = peak * TAPER[goal.taper][fromEnd];
     else if (deload) target = v * 0.75;
-    else { if (i > 0) v = Math.min(cap, v * (1 + rate)); target = v; peak = Math.max(peak, v); }
+    else { if (gw > 0) v = i === 0 ? adapt(v, prevRatio) : Math.min(cap, v * (1 + rate)); target = v; peak = Math.max(peak, v); }
     target *= M.factor;
 
     let qCount = phase === 'affûtage' ? 1 : days.length >= 5 ? 2 : 1;

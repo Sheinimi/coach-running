@@ -19,6 +19,8 @@ const DEFAULT_PROFILE = {
   reminderTime: '07:30', notifications: false,
 };
 let profile = { ...DEFAULT_PROFILE, ...load('profile', {}) };
+// Date de départ du plan : la progression se compte à partir d'elle (posée au 1er lancement de cette version).
+if (!profile.planStart) { profile.planStart = ymd(startOfWeek(new Date())); save('profile', profile); }
 let checkins = load('checkins', {});
 let done = load('done', {});
 let feelings = load('feelings', {});
@@ -109,9 +111,12 @@ function applyOverrides() {
   if (dirty) { save('moves', moves); save('skips', skips); }
   const by = Object.fromEntries(allDays().map((d) => [d.ymd, d]));
   for (const [from, mv] of Object.entries(moves)) if (by[from] && by[mv.to]) swapDays(by[from], by[mv.to]);
+  const days = allDays();
   for (const [date, sk] of Object.entries(skips)) {
     const d = by[date];
-    if (!d || d.session.type === 'rest') continue;
+    if (!d) continue;
+    if (sk.mode === 'off') { dayOff(d, days, sk); continue; }
+    if (d.session.type === 'rest') continue;
     const orig = d.session;
     d.routines = d.routines.filter((r) => !SESSION_R.includes(r));
     if (sk.mode === 'replace') {
@@ -125,6 +130,27 @@ function applyOverrides() {
     }
   }
   for (const w of plan.weeks) w.targetKm = Math.round(w.days.reduce((s, x) => s + (x.session.km || 0), 0));
+}
+
+/** Journée off : ni course, ni renfo, ni étirements. Le renfo part sur le prochain jour léger s'il y en a un. */
+function dayOff(d, days, sk) {
+  const orig = d.session;
+  const renfo = d.routines.filter((r) => ['itb', 'core'].includes(r));
+  d.routines = [];
+  const moved = [];
+  const i = days.indexOf(d);
+  const wkEnd = ymd(new Date(startOfWeek(d.date).getTime() + 7 * 864e5));
+  for (const r of renfo) {
+    const t = days.slice(i + 1).find((x, k) => {
+      const next = days[i + 2 + k];
+      return x.ymd < wkEnd && ['rest', 'easy'].includes(x.session.type) && !skips[x.ymd]
+        && !x.routines.some((y) => ['itb', 'core'].includes(y))
+        && !(next && HARD.includes(next.session.type)) && !x.others?.some((o) => o.intensity === 'dur');
+    });
+    if (t) { t.routines.push(r); moved.push(`${ROUTINES[r].name.toLowerCase()} → ${dayLabel(t)}`); }
+  }
+  d.session = { type: 'rest', off: true, skipped: orig.type !== 'rest', title: 'Journée off', km: 0,
+    desc: `Rien de prévu aujourd'hui : ni course, ni renfo, ni étirements${orig.type !== 'rest' ? ` (« ${orig.title} » n'est pas rattrapée)` : ''}${sk.reason ? `, ${REASONS[sk.reason].toLowerCase()}` : ''}.${moved.length ? ` Reporté : ${moved.join(', ')}.` : renfo.length ? ' Le renfo n\'est pas reporté : pas de jour léger libre d\'ici la fin de la semaine.' : ''}` };
 }
 
 /** Intérêt de déplacer la séance du jour `from` au jour `to`. */
@@ -321,11 +347,11 @@ function timeline(day, today) {
   const s = day.session;
   const ran = runsOn(day.ymd).length > 0;
   const touched = moves[day.ymd] || skips[day.ymd] || Object.values(moves).some((m) => m.to === day.ymd);
-  const canMove = day.ymd >= today && !ran && (s.type !== 'rest' || touched);
+  const canMove = day.ymd >= today && !ran && (s.type !== 'rest' || touched || day.routines.length > 0);
   return `<div class="tl">${items.map((it) => it.k === 1 ? `
     <div class="tl-step ${ran ? 'done' : ''}">
-      <div class="tl-lbl"><span>${STEP_TXT[1]}${s.km ? ` · ${s.km} km` : ''}</span>${canMove ? `<button class="icon" data-more="${day.ymd}" aria-label="Déplacer ou sauter cette séance">⋯</button>` : ''}</div>
-      ${sessionCard(day, s.type !== 'rest')}
+      <div class="tl-lbl"><span>${STEP_TXT[1]}${s.km ? ` · ${s.km} km` : ''}</span>${canMove ? `<button class="icon" data-more="${day.ymd}" aria-label="Déplacer, sauter la séance ou poser une journée off">⋯</button>` : ''}</div>
+      ${sessionCard(day, s.type !== 'rest' || s.off || s.skipped)}
       ${s.pace && s.type !== 'rest' ? `<p class="small muted">Allure cible : <b>${fmtPace(s.pace)}/km</b></p>` : ''}
     </div>` : `
     <div class="tl-step ${routineDone(day.ymd, it.r) ? 'done' : ''}">
@@ -612,7 +638,9 @@ function renderSheet() {
     <span class="grip" aria-hidden="true"></span>
     <h2>${h(s.title)}</h2>
     <p class="small muted">Prévue ${d.ymd === today ? 'aujourd\'hui' : 'le ' + dayLabel(d)}${s.km ? ` · ${s.km} km` : ''}</p>
-    ${overridden ? `<p class="small">Cette journée a déjà été modifiée.</p><button class="wide" data-sheet="undo">↩ Revenir au plan prévu</button>` : `
+    ${overridden ? `<p class="small">Cette journée a déjà été modifiée.</p><button class="wide" data-sheet="undo">↩ Revenir au plan prévu</button>` : s.type === 'rest' ? `
+    <h4>Pas de séance ce jour-là</h4>
+    <button class="opt wide" data-sheet="off"><b>Journée off</b><small>Ni renfo, ni routine ce jour-là (rendez-vous, voyage…). Le renfo est reporté si possible.</small></button>` : `
     <h4>Déplacer à…</h4>
     ${cands.length ? cands.map(({ x, r }) => `<button class="mv ${r.lvl}" data-sheet="move|${x.ymd}">
       <i class="dot ${TYPE_CLASS[x.session.type]}" aria-hidden="true"></i>
@@ -621,8 +649,9 @@ function renderSheet() {
     <h4>Je ne peux pas ${d.ymd === today ? 'aujourd\'hui' : 'ce jour-là'}</h4>
     <div class="grid2">
       ${s.type !== 'easy' || s.km > 6 ? '<button class="opt" data-sheet="replace"><b>Remplacer</b><small>par 30 min faciles</small></button>' : ''}
-      <button class="opt" data-sheet="skip"><b>Sauter</b><small>le plan continue</small></button>
+      <button class="opt" data-sheet="skip"><b>Sauter la séance</b><small>renfo et routines gardés</small></button>
     </div>
+    <button class="opt wide off" data-sheet="off"><b>Journée off</b><small>Rien du tout ce jour-là : ni course, ni renfo, ni étirements (rendez-vous, voyage…). Le renfo est reporté si possible.</small></button>
     <div class="row reasons"><span class="small muted">Pourquoi ?</span>${Object.entries(REASONS).map(([k, l]) => `<button class="chipbtn ${sheet.reason === k ? 'on' : ''}" aria-pressed="${sheet.reason === k}" data-sheet="reason|${k}">${l}</button>`).join('')}</div>
     <p class="small hint">« Fatigué » ou « Malade » allègent les jours suivants. « Douleur » : indique laquelle dans « Comment tu te sens » pour que le plan s'adapte.</p>`}
     <button class="ghost wide" data-sheet="close">Fermer</button>
@@ -643,14 +672,14 @@ function sheetAction(a) {
     moves[date] = { to: arg };
     const d = allDays().find((x) => x.ymd === arg);
     toast(`Séance déplacée au ${dayLabel(d)}.`);
-  } else if (act === 'skip' || act === 'replace') {
+  } else if (act === 'skip' || act === 'replace' || act === 'off') {
     skips[date] = { mode: act, reason: sheet.reason || null };
     if (['fatigue', 'malade'].includes(sheet.reason)) {
       const c = (checkins[today] ||= {});
       c.fatigue = Math.max(c.fatigue || 0, 4);
       save('checkins', checkins);
     }
-    toast(act === 'skip' ? 'Séance sautée, pas de rattrapage.' : 'Remplacée par 30 min faciles.');
+    toast(act === 'skip' ? 'Séance sautée, pas de rattrapage.' : act === 'off' ? 'Journée off posée.' : 'Remplacée par 30 min faciles.');
     if (sheet.reason === 'douleur') { tab = 'today'; selDay = null; sheet = null; save('moves', moves); save('skips', skips); renderSheet(); render(); $('#checkin')?.scrollIntoView({ behavior: 'smooth' }); return; }
   }
   save('moves', moves); save('skips', skips);
@@ -794,7 +823,7 @@ document.addEventListener('click', async (e) => {
       if (err) return toast(err, true);
       STEPS[wiz.step].read(wiz.draft);
       if (wiz.step < STEPS.length - 1) { wiz.step++; render(); window.scrollTo(0, 0); return; }
-      profile = { ...wiz.draft, onboarded: true };
+      profile = { ...wiz.draft, onboarded: true, planStart: ymd(startOfWeek(new Date())) };
       save('profile', profile);
       wiz = null; tab = 'week'; location.hash = tab;
       render(); window.scrollTo(0, 0);

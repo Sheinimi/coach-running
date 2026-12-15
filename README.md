@@ -32,7 +32,10 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
   (activation, séance, étirements, renfo, routine dos), retour de la dernière séance en tête.
 - **Mode guidé** pour le renfo : un exercice à la fois, minuteur, bip et vibration, écran gardé allumé.
 - **Déplacer ou sauter une séance** (bouton ⋯) : jours proposés selon ta semaine, remplacement par
-  30 min faciles, et « Fatigué » ou « Malade » allègent les jours suivants.
+  30 min faciles, « Journée off » (ni course, ni renfo, renfo reporté si possible), et « Fatigué » ou
+  « Malade » allègent les jours suivants.
+- **Progression réelle** : le plan part de la date où tu as rempli le questionnaire. Chaque semaine, le volume
+  progresse si tu as couru au moins 80 % du prévu, reste stable entre 50 et 80 %, baisse un peu en dessous.
 - **Synchro automatique** à l'ouverture de l'appli (si la dernière date de plus de 10 min), avec l'heure de la
   dernière synchro dans l'en-tête.
 - **Progression** (onglet Stats) : km de la semaine, séances et routines faites, courbe de ta forme.
