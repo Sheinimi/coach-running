@@ -157,15 +157,17 @@ function feedbackCard(date, fallback, title = 'Retour sur ta séance') {
   const lvl = fb.score >= 8 ? 'good' : fb.score >= 5 ? 'mid' : 'low';
   return `<section class="card feedback">
     <div class="fb-head">
-      <div class="ring ${lvl}" style="--pct:${fb.score * 10}%"><span><b>${fb.score}</b><small>/10</small></span></div>
+      <div class="ring ${lvl}" style="--pct:${fb.score * 10}%"><span><b>${fb.score}</b></span></div>
       <div><span class="eyebrow">${h(title)}</span><b class="fb-verdict">${h(fb.verdict)}</b></div>
     </div>
+    <details class="fb-more" data-k="fbd:${date}"><summary>Voir le détail${fb.warn.length ? ` · ${fb.warn.length} point${fb.warn.length > 1 ? 's' : ''} à surveiller` : ''}</summary>
     <ul class="fb">${fb.good.map((x) => `<li class="ok">✔ ${h(x)}</li>`).join('')}${fb.warn.map((x) => `<li class="ko">⚠️ ${h(x)}</li>`).join('')}</ul>
     ${fb.advice.length ? `<div class="advice">${fb.advice.map((x) => `<p>💡 ${h(x)}</p>`).join('')}</div>` : ''}
     ${fb.raw?.length ? `<details class="raw" data-k="raw:${date}"><summary>Données des tours (${fb.raw.length})</summary>
       <table><tr><th></th><th>Durée</th><th>Dist.</th><th>Allure</th><th>D+</th><th>FC</th><th>Type</th></tr>
       ${fb.raw.map((x) => `<tr class="${fb.used.includes(x) ? 'used' : ''}"><td>${fb.used.includes(x) ? '🔥' : ''}</td><td>${Math.round(x.time)} s</td><td>${Math.round(x.dist)} m</td><td>${x.speed ? fmtPace(1000 / x.speed) : '–'}</td><td>${Math.round(x.elev || 0)}</td><td>${x.hr ? Math.round(x.hr) : '–'}</td><td>${h(x.type || '–')}</td></tr>`).join('')}
       </table><p class="small muted">🔥 = tours comptés comme efforts.</p></details>` : ''}
+    </details>
     <p class="feel-q"><b>Comment tu l'as sentie ?</b>${feelings[date] ? '' : ' <span class="muted small">(ça ajuste la suite du plan)</span>'}</p>
     <div class="feel">${Object.entries(FEELINGS).map(([n, l]) => `<button class="fbtn ${feelings[date] === Number(n) ? 'on' : ''}" data-feel="${date}|${n}" aria-pressed="${feelings[date] === Number(n)}"><span class="fbars" aria-hidden="true">${[1, 2, 3, 4].map((j) => `<i class="${j <= n ? 'f' : ''}"></i>`).join('')}</span>${h(l.replace(/^\S+\s/, ''))}</button>`).join('')}</div>
   </section>`;
@@ -349,7 +351,7 @@ function renderToday() {
   const week = plan.weeks.find((w) => w.days.includes(day));
   const isToday = sel === today;
   const tomorrow = isToday ? days[idx + 1] : null;
-  const fb = sel > today ? '' : runsOn(sel).length ? feedbackCard(sel, day.session, isToday ? 'Retour sur ta séance' : 'Retour sur la séance') : isToday ? lastFeedback(today) : '';
+  const fb = sel > today ? '' : runsOn(sel).length ? feedbackCard(sel, day.session, isToday ? 'Retour sur ta séance' : 'Retour sur la séance') : '';
   const order = [...day.routines].sort((a, b) => (STEP_OF[a] ?? 3) - (STEP_OF[b] ?? 3));
   const nextR = sel >= today ? order.find((r) => !routineDone(day.ymd, r)) : null;
   return `
@@ -368,11 +370,6 @@ function renderToday() {
     <section class="card">${weekModeSelect(week)}</section>
     ${tomorrow ? `<section class="card"><h3>Demain</h3>${sessionCard(tomorrow)}<p class="small muted">${tomorrow.routines.map((r) => ROUTINES[r].icon + ' ' + ROUTINES[r].name).join(' · ')}</p></section>` : ''}
   `;
-}
-
-function lastFeedback(today) {
-  const y = ymd(new Date(Date.now() - 864e5));
-  return runsOn(y).length ? feedbackCard(y, allDays().find((d) => d.ymd === y)?.session, 'Ta séance d\'hier') : '';
 }
 
 function renderWeek() {

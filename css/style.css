@@ -345,3 +345,6 @@ body.sheet-open, body.guiding { overflow: hidden; }
   .seg button { color: #b6c2be; }
 }
 .syncbtn[hidden] { display: none; }
+.ring > span { align-items: center; padding-top: 0; }
+.ring b { line-height: 1; }
+.fb-more > summary { color: var(--accent); font-weight: 600; font-size: .9rem; margin: 4px 0; cursor: pointer; }
