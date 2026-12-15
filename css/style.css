@@ -333,3 +333,15 @@ body.sheet-open, body.guiding { overflow: hidden; }
 .g-cta { margin: 0; background: #2dd4bf; color: #0b2a27; padding: 12px 28px; }
 .g-how { color: #9aa7a3; }
 .g-cue b:not(:first-child) { margin-top: 6px; }
+
+/* Sélections bien visibles, en clair comme en sombre */
+.seg button.on { background: var(--accent); color: #fff; font-weight: 700; box-shadow: none; }
+.fbtn.on, .chipbtn.on, .mv.ok { box-shadow: inset 0 0 0 1px var(--accent); }
+.fbtn.on, .chipbtn.on { font-weight: 700; }
+.sday.sel { box-shadow: inset 0 0 0 2px var(--accent); }
+@media (prefers-color-scheme: dark) {
+  .seg button.on { color: #0b1514; }
+  .seg { background: #0d1211; }
+  .seg button { color: #b6c2be; }
+}
+.syncbtn[hidden] { display: none; }
