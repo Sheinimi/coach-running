@@ -30,6 +30,7 @@ let vdotHist = load('vdotHist', {}); // forme (VDOT) relevée chaque semaine
 let selDay = null; // jour affiché dans « Aujourd'hui » (bande de la semaine)
 let sheet = null; // panneau « déplacer / sauter » ouvert : { date, reason }
 let syncing = false;
+let statWeek = null; // barre sélectionnée dans les stats
 let tab = location.hash.slice(1) || 'today';
 let plan, metrics, acts;
 let wiz = null; // { step, draft } pendant le questionnaire
@@ -441,13 +442,13 @@ function renderStats() {
     ${progressCard()}
     <section class="card">
       <h3>Volume hebdomadaire (km)</h3>
-      <div class="bars" role="img" aria-label="Kilomètres par semaine sur 12 semaines">
-        ${w.map((x) => `<div class="bar ${x.current ? 'current' : ''}" title="Semaine du ${x.start.toLocaleDateString('fr-FR')} : ${x.km.toFixed(1)} km, ${x.count} sorties">
+      <div class="bars" role="group" aria-label="Kilomètres par semaine sur 12 semaines">
+        ${w.map((x, i) => `<button class="bar ${x.current ? 'current' : ''} ${statWeek === i ? 'sel' : ''}" data-wk="${i}" aria-pressed="${statWeek === i}" aria-label="Semaine du ${x.start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })} : ${x.km.toFixed(1)} km, ${x.count} sorties">
           <span class="val">${x.km >= 1 ? Math.round(x.km) : ''}</span>
-          <div class="fill" style="height:${(x.km / max) * 100}%"></div>
-          <span class="lbl">${x.start.getDate()}/${x.start.getMonth() + 1}</span></div>`).join('')}
+          <span class="fill" style="height:${(x.km / max) * 100}%"></span>
+          <span class="lbl">${x.start.getDate()}/${x.start.getMonth() + 1}</span></button>`).join('')}
       </div>
-      <p class="small muted">La dernière barre est la semaine en cours.</p>
+      ${statWeek != null && w[statWeek] ? weekDetail(w[statWeek]) : '<p class="small muted">Touche une barre pour voir le détail de la semaine. La dernière est la semaine en cours.</p>'}
     </section>
     <section class="card grid2">
       <div class="stat"><span>Moyenne 4 sem.</span><b>${metrics.avg4.toFixed(1)} km</b></div>
@@ -478,6 +479,32 @@ function renderStats() {
       <p class="small muted">Ce sont des estimations calculées, pas tes records. Elles supposent une préparation spécifique à chaque distance.</p>
       <div class="grid2">${preds.map(([l, d]) => `<div class="stat"><span>${l}</span><b>${fmtTime(predictTime(plan.vdot, d))}</b></div>`).join('')}</div>
     </section>`;
+}
+
+function weekDetail(x) {
+  const from = ymd(x.start), to = ymd(new Date(x.start.getTime() + 7 * 864e5));
+  const inWeek = (a) => { const d = ymd(a.date); return d >= from && d < to; };
+  const runs = metrics.runs.filter(inWeek).sort((a, b) => a.date - b.date);
+  const others = metrics.others.filter(inWeek);
+  const pw = plan.weeks.find((p) => ymd(p.start) === from);
+  const end = new Date(x.start.getTime() + 6 * 864e5);
+  const fmtD = (d) => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  const longest = runs.reduce((m, r) => Math.max(m, r.distance / 1000), 0);
+  return `<div class="wk-detail">
+    <div class="row between"><b>Du ${fmtD(x.start)} au ${fmtD(end)}</b><button class="icon" data-wk="close" aria-label="Fermer le détail">✕</button></div>
+    <div class="grid2">
+      <div class="stat"><span>Distance</span><b>${x.km.toFixed(1).replace('.', ',')} km</b>${pw ? `<small>objectif ${pw.targetKm} km</small>` : ''}</div>
+      <div class="stat"><span>Sorties</span><b>${runs.length}</b>${longest ? `<small>plus longue ${longest.toFixed(1).replace('.', ',')} km</small>` : ''}</div>
+    </div>
+    ${runs.length ? `<ul class="wk-runs">${runs.map((r) => {
+      const d = ymd(r.date);
+      const fb = planSnap[d] ? feedbackFor(d) : null;
+      return `<li><span class="wk-day">${DAY_NAMES[(r.date.getDay() + 6) % 7].slice(0, 3)} ${r.date.getDate()}</span>
+        <span class="wk-name">${h(r.name)}<small>${(r.distance / 1000).toFixed(1).replace('.', ',')} km · ${fmtPace(r.moving_time / (r.distance / 1000))}/km · ${Math.round(r.moving_time / 60)} min</small></span>
+        ${fb ? `<span class="score small ${fb.score >= 8 ? 'good' : fb.score >= 5 ? 'mid' : 'low'}">${fb.score}</span>` : ''}</li>`;
+    }).join('')}</ul>` : '<p class="small muted">Aucune course cette semaine.</p>'}
+    ${others.length ? `<p class="small muted">Autres sports : ${others.map((a) => `${h(sportLabel(a.type))} ${Math.round((a.moving_time || 0) / 60)} min`).join(' · ')}</p>` : ''}
+  </div>`;
 }
 
 function progressCard() {
@@ -692,6 +719,7 @@ document.addEventListener('click', async (e) => {
   const t = e.target.closest('button');
   if (!t) return;
   if (t.dataset.sheet) return sheetAction(t.dataset.sheet);
+  if (t.dataset.wk) { const i = t.dataset.wk === 'close' ? null : Number(t.dataset.wk); statWeek = statWeek === i ? null : i; render(); return; }
   if (t.dataset.tab || t.dataset.go) { tab = t.dataset.tab || t.dataset.go; location.hash = tab; if (tab === 'today') selDay = null; render(); window.scrollTo(0, 0); return; }
   if (t.dataset.sel) { selDay = t.dataset.sel === ymd(new Date()) ? null : t.dataset.sel; render(); return; }
   if (t.dataset.more) { sheet = { date: t.dataset.more, reason: null }; renderSheet(); return; }
