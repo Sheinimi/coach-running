@@ -63,20 +63,25 @@ function root() {
   return el;
 }
 
-function beep(long = false) {
+/** Signal sonore et vibration : 1 au départ d'un effort, 2 à la fin d'un effort chronométré. */
+function signal(kind) {
+  const n = kind === 'end' ? 2 : 1;
   try {
     audio ||= new (window.AudioContext || window.webkitAudioContext)();
-    const o = audio.createOscillator();
-    const g = audio.createGain();
-    o.frequency.value = long ? 660 : 880;
-    g.gain.setValueAtTime(0.0001, audio.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.3, audio.currentTime + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + (long ? 0.6 : 0.2));
-    o.connect(g).connect(audio.destination);
-    o.start();
-    o.stop(audio.currentTime + (long ? 0.65 : 0.25));
+    for (let k = 0; k < n; k++) {
+      const t0 = audio.currentTime + k * 0.35;
+      const o = audio.createOscillator();
+      const g = audio.createGain();
+      o.frequency.value = kind === 'end' ? 660 : 880;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.35, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.25);
+      o.connect(g).connect(audio.destination);
+      o.start(t0);
+      o.stop(t0 + 0.3);
+    }
   } catch { /* pas de son disponible */ }
-  navigator.vibrate?.(long ? [200, 100, 200] : 150);
+  navigator.vibrate?.(n === 2 ? [250, 150, 250] : 250);
 }
 
 async function keepAwake() {
@@ -128,11 +133,14 @@ function startPhase(autostart) {
   if (G.running) G.endAt = Date.now() + G.left * 1000;
 }
 
-function nextPhase() {
+function nextPhase(byTimer = false) {
+  const prev = G.phases[G.p];
+  if (byTimer && prev.kind === 'timer') signal('end'); // fin de l'effort : 2 vibrations
   if (G.p < G.phases.length - 1) {
     G.p++;
     startPhase(true);
-    if (G.phases[G.p].kind !== 'rest') beep();
+    // Départ d'un effort (fin de la récupération ou récupération passée) : 1 vibration.
+    if (G.phases[G.p].kind !== 'rest' && (prev.kind === 'rest' || G.running)) setTimeout(() => signal('start'), byTimer && prev.kind === 'timer' ? 900 : 0);
   } else {
     finishExercise();
   }
@@ -142,14 +150,13 @@ function nextPhase() {
 function finishExercise() {
   G.onDone?.(G.items[G.i].id);
   G.doneCount = (G.doneCount || 0) + 1;
-  beep(true);
   if (G.i < G.items.length - 1) { G.i++; enterExercise(); } else { G.finished = true; G.running = false; }
 }
 
 function tick() {
   if (!G?.running) return;
   G.left = Math.max(0, (G.endAt - Date.now()) / 1000);
-  if (G.left <= 0) { nextPhase(); return; }
+  if (G.left <= 0) { nextPhase(true); return; }
   const t = document.getElementById('g-time');
   const ring = document.getElementById('g-ring');
   if (t) t.textContent = fmt(G.left);
@@ -168,7 +175,7 @@ function onClick(e) {
     const ph = G.phases[G.p];
     if (ph.kind === 'reps') return nextPhase();
     if (G.running) { G.running = false; G.left = Math.max(0, (G.endAt - Date.now()) / 1000); }
-    else { G.running = true; G.endAt = Date.now() + G.left * 1000; beep(); }
+    else { G.running = true; G.endAt = Date.now() + G.left * 1000; signal('start'); }
     return draw();
   }
   if (a === 'info') { G.info = !G.info; root().scrollTop = 0; return draw(); }

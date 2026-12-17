@@ -30,7 +30,7 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
   Astuce : appuie sur « Tour » à chaque fraction pour une analyse précise des fractionnés.
 - **Écran « Aujourd'hui »** : bande des 7 jours (touche un jour pour le voir), la journée dans l'ordre
   (activation, séance, étirements, renfo, routine dos), retour de la dernière séance en tête.
-- **Mode guidé** pour le renfo : un exercice à la fois, minuteur, bip et vibration, écran gardé allumé.
+- **Mode guidé** pour le renfo : un exercice à la fois, minuteur, 1 vibration au départ d'un effort et 2 à la fin, écran gardé allumé.
 - **Déplacer ou sauter une séance** (bouton ⋯) : jours proposés selon ta semaine, remplacement par
   30 min faciles, « Journée off » (ni course, ni renfo, renfo reporté si possible), et « Fatigué » ou
   « Malade » allègent les jours suivants.
