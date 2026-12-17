@@ -39,7 +39,9 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
 - **Synchro automatique** à l'ouverture de l'appli (si la dernière date de plus de 10 min), avec l'heure de la
   dernière synchro dans l'en-tête.
 - **Progression** (onglet Stats) : km de la semaine, séances et routines faites, courbe de ta forme.
-- **Rappels** : export `.ics` vers ton agenda + notifications quand l'appli est ouverte.
+- **Rappels** : export `.ics` vers ton agenda (le plus fiable) + notification quotidienne. Sur Android avec
+  Chrome, appli installée, elle peut aussi arriver appli fermée : Chrome réveille l'appli de temps en temps,
+  mais choisit lui-même le moment.
 - **« Pourquoi ce plan ? »** (onglet Stats) explique d'où viennent le volume de départ, le plafond et les allures.
 
 Tout est stocké dans le navigateur (localStorage). Il n'y a pas de serveur.

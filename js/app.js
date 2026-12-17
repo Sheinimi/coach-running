@@ -610,7 +610,8 @@ function renderSettings() {
     <section class="card">
       <h3>Rappels</h3>
       <label>Heure du rappel <input type="time" id="reminderTime" value="${h(profile.reminderTime)}"></label>
-      <label class="check"><input type="checkbox" id="notifications" ${profile.notifications ? 'checked' : ''}> Notifications de l'appli (quand elle est ouverte ou installée)</label>
+      <label class="check"><input type="checkbox" id="notifications" ${profile.notifications ? 'checked' : ''}> Notification quotidienne de l'appli</label>
+      ${profile.notifications ? `<p class="small muted" id="bgState">${h(BG_TXT[bgState] || '')}</p>` : ''}
       <button id="ics">📅 Exporter le plan vers mon agenda (.ics)</button>
       <p class="small muted">Le plus fiable : importe le fichier .ics dans Google Agenda ou Apple Calendrier, chaque jour aura un rappel à l'heure choisie. Ré-exporte après un changement de plan (les anciens événements sont remplacés).</p>
     </section>`;
@@ -722,6 +723,7 @@ function render() {
 function _render() {
   recompute();
   syncLabel();
+  writeReminderData();
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   if (wiz) { $('#main').innerHTML = renderWizard(wiz.draft, wiz.step, acts.items.length && !acts.demo ? metrics : null); return; }
   const views = { today: renderToday, week: renderWeek, exercises: renderExercises, stats: renderStats, settings: renderSettings };
@@ -881,6 +883,7 @@ document.addEventListener('change', async (e) => {
     profile.notifications = t.checked;
   } else return;
   save('profile', profile);
+  if (t.id === 'notifications' || t.id === 'reminderTime') { writeReminderData(); setupBackgroundReminder(); }
   toast('Plan mis à jour.');
   render();
 });
@@ -918,25 +921,71 @@ async function doSync(manual = false) {
 }
 
 // ---------- Rappels ----------
+// Les données du rappel sont aussi rangées dans le cache, que le service worker sait lire :
+// il peut ainsi notifier en arrière-plan, appli fermée (synchronisation périodique de Chrome sur Android).
+const DATA_CACHE = 'coach-data';
+async function dataGet(k) { try { const r = await (await caches.open(DATA_CACHE)).match(`./__data/${k}`); return r ? r.json() : null; } catch { return null; } }
+async function dataPut(k, v) { try { await (await caches.open(DATA_CACHE)).put(`./__data/${k}`, new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } })); } catch { /* pas de cache */ } }
+
+/** Texte du rappel d'un jour, ou null s'il n'y a rien à faire. */
+function reminderText(day) {
+  const pending = day.routines.filter((r) => !routineEx(r, profile).every((x) => done[day.ymd]?.[r]?.[x]));
+  const parts = [];
+  if (day.session.type !== 'rest' && !runsOn(day.ymd).length) parts.push(`${day.session.title}${day.session.km ? ` (${day.session.km} km)` : ''}`);
+  parts.push(...pending.map((r) => ROUTINES[r].name));
+  return parts.length ? parts.join(' · ') : null;
+}
+
+let lastReminderData = '';
+function writeReminderData() {
+  if (!('caches' in window) || !plan) return;
+  const today = ymd(new Date());
+  const days = {};
+  for (const d of allDays().filter((x) => x.ymd >= today).slice(0, 14)) { const t = reminderText(d); if (t) days[d.ymd] = t; }
+  const data = { enabled: !!profile.notifications, time: profile.reminderTime || '07:30', days };
+  const str = JSON.stringify(data);
+  if (str === lastReminderData) return;
+  lastReminderData = str;
+  dataPut('reminders', data);
+}
+
+let bgState = '';
+const BG_TXT = {
+  on: '✔ Rappel en arrière-plan activé : il peut arriver même appli fermée. C\'est Chrome qui choisit le moment (au mieux toutes les 12 h environ), donc pas forcément à l\'heure pile, et certains jours il peut manquer.',
+  denied: 'Rappel en arrière-plan non autorisé par Chrome. Il faut que l\'appli soit installée sur l\'écran d\'accueil et ouverte régulièrement ; Chrome l\'autorise ensuite de lui-même.',
+  unsupported: 'Ce navigateur ne permet pas de réveiller l\'appli en arrière-plan (seul Chrome sur Android le fait) : le rappel n\'arrive que quand l\'appli est ouverte.',
+};
+async function setupBackgroundReminder() {
+  try {
+    const reg = await navigator.serviceWorker?.ready;
+    if (!reg) return;
+    if (!('periodicSync' in reg)) bgState = 'unsupported';
+    else if (!profile.notifications || Notification.permission !== 'granted') { await reg.periodicSync.unregister('daily-reminder').catch(() => {}); bgState = ''; }
+    else {
+      const st = await navigator.permissions?.query({ name: 'periodic-background-sync' }).catch(() => null);
+      if (st && st.state !== 'granted') bgState = 'denied';
+      else { await reg.periodicSync.register('daily-reminder', { minInterval: 4 * 3600e3 }); bgState = 'on'; }
+    }
+  } catch { bgState = 'denied'; }
+  const el = $('#bgState');
+  if (el) el.textContent = BG_TXT[bgState] || '';
+}
+
 async function checkReminder() {
+  writeReminderData();
   if (!profile.notifications || Notification.permission !== 'granted') return;
   const now = new Date();
   const today = ymd(now);
   const [hh, mm] = profile.reminderTime.split(':').map(Number);
   if (now.getHours() * 60 + now.getMinutes() < hh * 60 + mm) return;
-  if (load('lastNotified') === today) return;
+  if (load('lastNotified') === today || (await dataGet('notified')) === today) return;
   const day = allDays().find((d) => d.ymd === today);
-  if (!day) return;
-  const pending = day.routines.filter((r) => !routineEx(r, profile).every((x) => done[today]?.[r]?.[x]));
-  const ranToday = runsOn(today).length > 0;
-  if (day.session.type === 'rest' && !pending.length) return;
-  const parts = [];
-  if (day.session.type !== 'rest' && !ranToday) parts.push(`${day.session.title}${day.session.km ? ` (${day.session.km} km)` : ''}`);
-  parts.push(...pending.map((r) => ROUTINES[r].name));
-  if (!parts.length) return;
+  const body = day && reminderText(day);
+  if (!body) return;
   save('lastNotified', today);
+  await dataPut('notified', today);
   const reg = await navigator.serviceWorker?.ready;
-  const opts = { body: parts.join(' · '), icon: 'icon.svg', tag: 'daily' };
+  const opts = { body, icon: 'icon.svg', tag: 'daily' };
   reg ? reg.showNotification('Au programme aujourd\'hui', opts) : new Notification('Au programme aujourd\'hui', opts);
 }
 
@@ -947,6 +996,7 @@ async function checkReminder() {
   const { syncedAt, demo } = src.getCachedActivities();
   if (src.isConnected() && !demo && Date.now() - syncedAt > STALE) doSync();
   checkReminder();
+  setupBackgroundReminder();
   setInterval(checkReminder, 60e3);
   setInterval(syncLabel, 30e3);
   document.addEventListener('visibilitychange', () => {
