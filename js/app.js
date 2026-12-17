@@ -263,7 +263,7 @@ function exoBody(e) {
   const canHarder = lvl < 1 && (lvl === -1 || x.hard);
   return `
     ${x.easy || x.hard ? `<p class="lvl">${LEVELS[lvl]}${lvl === -1 ? ' : on construit la base, c\'est très bien comme ça.' : ''}</p>` : ''}
-    <p>${h(x.how)}</p>
+    ${x.baseHow && lvl !== 0 ? `<p class="small"><b>Le mouvement de base${x.baseName && x.baseName !== x.name ? ` (${h(x.baseName)})` : ''} :</b> ${h(x.baseHow)}</p><p><b>Dans ta version ${lvl < 0 ? 'facile' : 'plus dure'} :</b> ${h(x.how)}</p>` : `<p>${h(x.how)}</p>`}
     ${x.steps && lvl >= 0 ? `<ol class="small">${x.steps.map((st) => `<li>${h(st)}</li>`).join('')}</ol>` : ''}
     ${x.feel ? `<p class="small">🎯 <b>Tu dois sentir :</b> ${h(x.feel)}</p>` : ''}
     ${x.notFeel ? `<p class="small">🚫 <b>Si tu sens plutôt :</b> ${h(x.notFeel)}</p>` : ''}
@@ -773,7 +773,9 @@ document.addEventListener('click', async (e) => {
     const st = done[day]?.[rid] || {};
     const items = exs.map((e) => {
       const x = exVar(e);
-      return { id: e, name: x.name, dose: x.dose, how: x.how, feel: x.feel, notFeel: x.notFeel, levelTxt: x.easy || x.hard ? LEVELS[x.level] : '' };
+      return { id: e, name: x.name, dose: x.dose, how: x.how, baseHow: x.level !== 0 ? x.baseHow : null, baseName: x.baseName,
+        feel: x.feel, notFeel: x.notFeel, mistakes: x.mistakes, tip: x.tip, steps: x.level >= 0 ? x.steps : null, video: x.video,
+        levelTxt: x.easy || x.hard ? LEVELS[x.level] : '', levelWord: x.level < 0 ? 'facile' : x.level > 0 ? 'plus dure' : '' };
     });
     openGuide({
       title: ROUTINES[rid].name, items, startAt: Math.max(0, exs.findIndex((e) => !st[e])),

@@ -340,7 +340,7 @@ const GUIDE = {
   },
   curl_up_mcgill: {
     feel: 'Une tension des abdos, devant, sous les côtes. Il n\'y a presque pas de mouvement.',
-    notFeel: 'Dans la nuque : c\'est le signe que tu tires avec la tête. Les étapes ci-dessus l\'évitent.',
+    notFeel: 'Dans la nuque : c\'est le signe que tu tires avec la tête. Garde la tête dans l\'alignement du dos, le cou ne bouge pas.',
     mistakes: [
       'Plier le cou (menton vers la poitrine) : la tête doit rester dans l\'alignement, comme posée sur une balance.',
       'Monter trop haut : 1 à 2 cm suffisent, c\'est la poitrine qui décolle, la tête suit.',
@@ -351,7 +351,7 @@ const GUIDE = {
       'Colle la langue au palais et fixe un point au plafond : ça bloque la nuque.',
       'Décolle la poitrine de 1-2 cm, la tête et la nuque montent avec, d\'un bloc. Respire doucement pendant 10 s.',
     ],
-    easy: { name: 'Gainage abdominal allongé', dose: '2 séries de 4 × 8 s', how: 'Même position, mais la tête reste au sol : contracte seulement les abdos 8 s en respirant. Quand c\'est facile, décolle juste la tête de 1 cm.' },
+    easy: { name: 'Gainage abdominal allongé', dose: '2 séries de 4 × 8 s', how: 'Allongé sur le dos, une jambe pliée, l\'autre tendue, mains à plat sous le creux du dos. La tête reste posée au sol : contracte seulement les abdos 8 s en respirant normalement. Quand c\'est facile, décolle juste la tête de 1 cm.' },
     hard: { dose: '3 séries de 6 × 10 s', how: 'Coudes décollés du sol pendant le maintien, et grande inspiration en position.' },
     video: 'curl up McGill',
   },
@@ -449,7 +449,8 @@ export const LEVELS = { '-1': 'Version facile', 0: 'Version normale', 1: 'Versio
 /** Version à afficher selon le niveau choisi pour cet exercice (−1, 0, +1). */
 export function variant(id, level = 0) {
   const x = EXERCISES[id];
-  if (level < 0 && x.easy) return { ...x, ...x.easy, name: x.easy.name || x.name, level: -1 };
-  if (level > 0 && x.hard) return { ...x, ...x.hard, name: x.hard.name || x.name, level: 1 };
+  // baseHow garde la description du mouvement de base : les versions facile / dure la complètent.
+  if (level < 0 && x.easy) return { ...x, ...x.easy, name: x.easy.name || x.name, baseHow: x.how, baseName: x.name, level: -1 };
+  if (level > 0 && x.hard) return { ...x, ...x.hard, name: x.hard.name || x.name, baseHow: x.how, baseName: x.name, level: 1 };
   return { ...x, level: 0 };
 }

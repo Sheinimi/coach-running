@@ -113,6 +113,7 @@ function close() {
 }
 
 function enterExercise() {
+  G.info = false;
   const it = G.items[G.i];
   G.phases = buildPhases(it.dose);
   G.p = 0;
@@ -170,6 +171,7 @@ function onClick(e) {
     else { G.running = true; G.endAt = Date.now() + G.left * 1000; beep(); }
     return draw();
   }
+  if (a === 'info') { G.info = !G.info; root().scrollTop = 0; return draw(); }
   if (a === 'skiprest') return nextPhase();
   if (a === 'prev') { if (G.p > 0) { G.p = 0; startPhase(false); } else if (G.i > 0) { G.i--; enterExercise(); } return draw(); }
   if (a === 'next') { if (G.i < G.items.length - 1) { G.i++; enterExercise(); } else { G.finished = true; G.running = false; } return draw(); }
@@ -200,6 +202,27 @@ function draw() {
   const it = G.items[G.i];
   const ph = G.phases[G.p];
   const nextIt = G.items[G.i + 1];
+  if (G.info) {
+    el.innerHTML = `<div class="g-wrap">
+      <div class="g-top">
+        <button class="g-link g-back" data-g="info">← Retour au minuteur</button>
+        <span class="g-muted">${ph.secs ? `⏱ <span id="g-time">${fmt(G.left)}</span>${G.running ? '' : ' (en pause)'}` : h(ph.label)}</span>
+      </div>
+      <h2 class="g-info-t">${h(it.name)}</h2>
+      <p class="g-muted">${h(it.dose)}${it.levelTxt ? ` · ${h(it.levelTxt)}` : ''}</p>
+      <div class="g-cue">
+        ${it.baseHow ? `<b class="g-how">LE MOUVEMENT DE BASE${it.baseName && it.baseName !== it.name ? ` · ${h(it.baseName.toUpperCase())}` : ''}</b><span>${h(it.baseHow)}</span><b class="g-ok">DANS TA VERSION ${h(it.levelWord.toUpperCase())}</b><span>${h(it.how)}</span>` : `<b class="g-how">COMMENT</b><span>${h(it.how)}</span>`}
+        ${it.steps?.length ? `<b class="g-how">ÉTAPE PAR ÉTAPE</b><ol>${it.steps.map((x) => `<li>${h(x)}</li>`).join('')}</ol>` : ''}
+        ${it.feel ? `<b class="g-feel">TU DOIS SENTIR</b><span>${h(it.feel)}</span>` : ''}
+        ${it.notFeel ? `<b class="g-warn">SI TU SENS PLUTÔT</b><span>${h(it.notFeel)}</span>` : ''}
+        ${it.mistakes?.length ? `<b class="g-warn">ERREURS FRÉQUENTES</b><ul>${it.mistakes.map((x) => `<li>${h(x)}</li>`).join('')}</ul>` : ''}
+        ${it.tip ? `<b class="g-how">CONSEIL</b><span>${h(it.tip)}</span>` : ''}
+      </div>
+      ${it.video ? `<a class="g-link g-video" href="https://www.youtube.com/results?search_query=${encodeURIComponent(it.video)}" target="_blank" rel="noopener noreferrer">🎥 Voir des vidéos de démonstration</a>` : ''}
+      <button class="g-cta" data-g="info">Retour au minuteur</button>
+    </div>`;
+    return;
+  }
   const isRest = ph.kind === 'rest';
   const center = ph.kind === 'reps'
     ? `<div class="g-ring g-reps"><div><span class="g-time">${ph.reps || '✓'}</span><span class="g-muted">${ph.reps ? 'répétitions' : 'à ton rythme'}</span></div></div>`
@@ -221,9 +244,11 @@ function draw() {
     ${center}
     ${isRest ? '<button class="g-link" data-g="skiprest">Passer la récupération</button>' : ''}
     <div class="g-cue">
-      ${it.how ? `<b class="g-how">COMMENT</b><span>${h(it.how)}</span>` : ''}
-      ${it.feel ? `<b class="g-ok">TU DOIS SENTIR</b><span>${h(it.feel)}</span>` : ''}
+      ${it.baseHow ? `<b class="g-how">LE MOUVEMENT DE BASE${it.baseName && it.baseName !== it.name ? ` · ${h(it.baseName.toUpperCase())}` : ''}</b><span>${h(it.baseHow)}</span>
+        <b class="g-ok">DANS TA VERSION ${h(it.levelWord.toUpperCase())}</b><span>${h(it.how)}</span>` : it.how ? `<b class="g-how">COMMENT</b><span>${h(it.how)}</span>` : ''}
+      ${it.feel ? `<b class="g-feel">TU DOIS SENTIR</b><span>${h(it.feel)}</span>` : ''}
       ${it.notFeel ? `<b class="g-warn">SI TU SENS PLUTÔT</b><span>${h(it.notFeel)}</span>` : ''}
+      <button class="g-link g-info" data-g="info">ℹ️ Fiche complète de l'exercice</button>
     </div>
     <div class="g-ctrl">
       <button class="g-round big2" data-g="prev" aria-label="Revenir au début de l'exercice ou à l'exercice précédent">${ICON.prev}</button>

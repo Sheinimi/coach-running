@@ -1,5 +1,5 @@
 // Service worker : fonctionnement hors ligne et notifications.
-const CACHE = 'coach-v19';
+const CACHE = 'coach-v20';
 const DATA_CACHE = 'coach-data'; // données du rappel, écrites par l'appli
 const ASSETS = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plan.js', 'js/vdot.js', 'js/intervals.js', 'js/demo.js', 'js/wizard.js', 'js/feedback.js', 'js/details.js', 'js/guide.js', 'js/exercises.js', 'js/ics.js', 'icon.svg', 'manifest.webmanifest'];
 
