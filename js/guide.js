@@ -5,6 +5,7 @@ const h = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<':
 const REST_SET = 30;   // récupération entre deux séries
 const REST_SIDE = 10;  // changement de côté
 const REST_HOLD = 5;   // entre deux maintiens d'une même série
+const PREP = 5;        // temps pour se mettre en position quand tu lances le chrono
 
 /** Lit une dose écrite en français (« 3 × 12 par côté », « 3 séries de 5 × 10 s », « 30 s par côté »…). */
 export function parseDose(dose) {
@@ -72,16 +73,16 @@ function signal(kind) {
       const t0 = audio.currentTime + k * 0.35;
       const o = audio.createOscillator();
       const g = audio.createGain();
-      o.frequency.value = kind === 'end' ? 660 : 880;
+      o.frequency.value = kind === 'end' ? 660 : kind === 'tick' ? 520 : 880;
       g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.35, t0 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.25);
+      g.gain.exponentialRampToValueAtTime(kind === 'tick' ? 0.15 : 0.35, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + (kind === 'tick' ? 0.08 : 0.25));
       o.connect(g).connect(audio.destination);
       o.start(t0);
       o.stop(t0 + 0.3);
     }
   } catch { /* pas de son disponible */ }
-  navigator.vibrate?.(n === 2 ? [250, 150, 250] : 250);
+  if (kind !== 'tick') navigator.vibrate?.(n === 2 ? [250, 150, 250] : 250);
 }
 
 async function keepAwake() {
@@ -123,12 +124,14 @@ function enterExercise() {
   G.phases = buildPhases(it.dose);
   G.p = 0;
   G.running = false;
+  G.prep = false;
   G.left = G.phases[0]?.secs || 0;
 }
 
 function startPhase(autostart) {
   const ph = G.phases[G.p];
   G.left = ph.secs || 0;
+  G.prep = false;
   G.running = !!ph.secs && autostart;
   if (G.running) G.endAt = Date.now() + G.left * 1000;
 }
@@ -154,6 +157,21 @@ function finishExercise() {
 }
 
 function tick() {
+  if (G?.prep) {
+    // Compte à rebours de mise en position, puis départ de l'effort.
+    const left = (G.prepEnd - Date.now()) / 1000;
+    if (left <= 0) {
+      G.prep = false; G.running = true; G.endAt = Date.now() + G.left * 1000;
+      signal('start'); draw(); return;
+    }
+    const sec = Math.ceil(left);
+    if (sec !== G.prepSec) { G.prepSec = sec; if (sec <= 3) signal('tick'); }
+    const t = document.getElementById('g-time');
+    const ring = document.getElementById('g-ring');
+    if (t) t.textContent = String(sec);
+    if (ring) ring.style.setProperty('--pct', `${Math.round((1 - left / PREP) * 100)}%`);
+    return;
+  }
   if (!G?.running) return;
   G.left = Math.max(0, (G.endAt - Date.now()) / 1000);
   if (G.left <= 0) { nextPhase(true); return; }
@@ -174,7 +192,9 @@ function onClick(e) {
   if (a === 'main') {
     const ph = G.phases[G.p];
     if (ph.kind === 'reps') return nextPhase();
-    if (G.running) { G.running = false; G.left = Math.max(0, (G.endAt - Date.now()) / 1000); }
+    if (G.prep) G.prep = false; // annule la mise en position
+    else if (G.running) { G.running = false; G.left = Math.max(0, (G.endAt - Date.now()) / 1000); }
+    else if (ph.kind === 'timer' && G.left >= ph.secs - 0.1) { G.prep = true; G.prepEnd = Date.now() + PREP * 1000; G.prepSec = PREP + 1; }
     else { G.running = true; G.endAt = Date.now() + G.left * 1000; signal('start'); }
     return draw();
   }
@@ -231,11 +251,13 @@ function draw() {
     return;
   }
   const isRest = ph.kind === 'rest';
-  const center = ph.kind === 'reps'
+  const center = G.prep
+    ? `<div class="g-ring prep" id="g-ring" style="--pct:0%"><div><span class="g-time" id="g-time">${PREP}</span><span class="g-muted">mets-toi en position</span></div></div>`
+    : ph.kind === 'reps'
     ? `<div class="g-ring g-reps"><div><span class="g-time">${ph.reps || '✓'}</span><span class="g-muted">${ph.reps ? 'répétitions' : 'à ton rythme'}</span></div></div>`
     : `<div class="g-ring ${isRest ? 'rest' : ''}" id="g-ring" style="--pct:${pct()}"><div><span class="g-time" id="g-time">${fmt(G.left)}</span><span class="g-muted">${isRest ? h(ph.label) : G.running ? 'tiens bon' : 'appuie sur ▶'}</span></div></div>`;
-  const mainIcon = ph.kind === 'reps' ? ICON.check : G.running ? ICON.pause : ICON.play;
-  const mainLabel = ph.kind === 'reps' ? 'Série faite' : G.running ? 'Pause' : 'Démarrer';
+  const mainIcon = ph.kind === 'reps' ? ICON.check : G.running || G.prep ? ICON.pause : ICON.play;
+  const mainLabel = ph.kind === 'reps' ? 'Série faite' : G.prep ? 'Annuler le départ' : G.running ? 'Pause' : 'Démarrer';
   el.innerHTML = `<div class="g-wrap">
     <div class="g-top">
       <button class="g-round" data-g="close" aria-label="Quitter le mode guidé">${ICON.x}</button>

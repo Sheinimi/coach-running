@@ -367,3 +367,4 @@ button.bar { margin: 0; padding: 0; background: none; border-radius: 6px; color:
 .g-info-t { margin: 0; font-size: 1.4rem; }
 .g-video { display: block; text-align: center; text-decoration: none; }
 .g-ok { color: #2dd4bf; }
+.g-ring.prep { background: conic-gradient(#7aa2ff var(--pct), #2b3432 0); }
