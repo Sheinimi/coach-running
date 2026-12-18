@@ -34,6 +34,8 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
 - **Déplacer ou sauter une séance** (bouton ⋯) : jours proposés selon ta semaine, remplacement par
   30 min faciles, « Journée off » (ni course, ni renfo, renfo reporté si possible), et « Fatigué » ou
   « Malade » allègent les jours suivants.
+- **Pause** (Réglages ou bouton ⋯) : 1 à 3 semaines ou sans date de fin, sans course ni renfo (routine dos douce
+  optionnelle), puis reprise progressive (70 % puis 85 % du volume) ; les semaines de pause ne freinent pas la suite.
 - **Progression réelle** : le plan part de la date où tu as rempli le questionnaire. Chaque semaine, le volume
   progresse si tu as couru au moins 80 % du prévu, reste stable entre 50 et 80 %, baisse un peu en dessous.
 - **Synchro automatique** à l'ouverture de l'appli (si la dernière date de plus de 10 min), avec l'heure de la

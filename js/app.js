@@ -1,5 +1,5 @@
 import * as src from './intervals.js';
-import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODES, PROGRESSION, startOfWeek } from './plan.js';
+import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODES, PROGRESSION, startOfWeek, pauseOn } from './plan.js';
 import { openGuide } from './guide.js';
 import { STEPS, renderWizard, otherRow } from './wizard.js';
 import { sessionFeedback, FEELINGS } from './feedback.js';
@@ -369,6 +369,24 @@ function weekStrip(sel, today) {
   }).join('')}</div>`;
 }
 
+const addD = (d, n) => ymd(new Date(new Date(d + 'T12:00').getTime() + n * 864e5));
+const fmtDay = (d, long = true) => new Date(d + 'T12:00').toLocaleDateString('fr-FR', long ? { weekday: 'long', day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long' });
+/** Pause en cours ou à venir. */
+const currentPause = (today) => (profile.pauses || []).find((p) => !p.to || p.to >= today) || null;
+
+function pauseBanner(today) {
+  const p = currentPause(today);
+  if (!p) return '';
+  if (p.from > today) return `<div class="banner info"><b>⏸ Pause prévue à partir du ${fmtDay(p.from)}</b><div class="row"><button class="ghost small" data-pause="cancel">Annuler la pause</button></div></div>`;
+  const left = p.to ? Math.round((new Date(p.to + 'T12:00') - new Date(today + 'T12:00')) / 864e5) + 1 : null;
+  return `<div class="banner info pause-banner">
+    <b>⏸ Pause ${p.to ? `jusqu'au ${fmtDay(p.to)}` : 'en cours, sans date de fin'}</b>
+    <p class="small">${left ? `Encore ${left} jour${left > 1 ? 's' : ''}. ` : ''}Pas de course ni de renfo${p.keepBack ? ', seulement ta routine dos douce si elle te fait du bien' : ''}. Marcher ou bouger tranquillement reste une bonne idée, toujours sans douleur.</p>
+    <p class="small muted">Ensuite, reprise progressive : ${p.to && Math.round((new Date(p.to + 'T12:00') - new Date(p.from + 'T12:00')) / 864e5) + 1 >= 8 ? '70 % de ton volume la 1re semaine (que de l\'endurance), 85 % la 2e,' : '85 % de ton volume la 1re semaine,'} puis le plan normal.</p>
+    <div class="row"><button class="small" data-pause="resume">Je vais mieux, je reprends demain</button>${p.to ? '<button class="ghost small" data-pause="extend">Prolonger d\'une semaine</button>' : ''}</div>
+  </div>`;
+}
+
 function renderToday() {
   const today = ymd(new Date());
   const days = allDays();
@@ -383,6 +401,7 @@ function renderToday() {
   const nextR = sel >= today ? order.find((r) => !routineDone(day.ymd, r)) : null;
   return `
     ${!profile.onboarded ? '<div class="banner info"><b>Personnalise ton plan</b><p class="small">Réponds à quelques questions (volume habituel, vrais records, autres sports…) pour un plan à ta mesure.</p><button id="openWizard">Répondre au questionnaire</button></div>' : ''}
+    ${pauseBanner(today)}
     ${statusBanner()}
     ${weekStrip(sel, today)}
     ${fb}
@@ -575,6 +594,24 @@ function vdotCard() {
   </section>`;
 }
 
+function pauseCard() {
+  const today = ymd(new Date());
+  const p = currentPause(today);
+  if (p) return `<section class="card" id="pauseCard"><h3>⏸ Pause</h3>
+    <p>${p.from > today ? `Prévue du ${fmtDay(p.from, false)}` : `En cours depuis le ${fmtDay(p.from, false)}`}${p.to ? ` au ${fmtDay(p.to, false)}` : ', sans date de fin'}.</p>
+    <div class="row">${p.from > today ? '<button class="ghost small" data-pause="cancel">Annuler la pause</button>' : `<button class="small" data-pause="resume">Je reprends demain</button>${p.to ? '<button class="ghost small" data-pause="extend">Prolonger d\'une semaine</button>' : ''}`}</div>
+  </section>`;
+  return `<section class="card" id="pauseCard"><h3>⏸ Faire une pause</h3>
+    <p class="small muted">Pour laisser ton corps se reposer (gêne, fatigue, coupure) : plus de course ni de renfo pendant la pause, puis une reprise progressive. Les semaines de pause ne comptent pas comme des semaines ratées.</p>
+    <label>À partir du <input type="date" id="pauseFrom" value="${today}" min="${today}"></label>
+    <fieldset><legend>Durée</legend><div class="choices">
+      ${[['7', '1 semaine'], ['14', '2 semaines'], ['21', '3 semaines'], ['0', 'Jusqu\'à nouvel ordre']].map(([v, l], i) => `<label class="choice"><input type="radio" name="pauseLen" value="${v}" ${i === 2 ? 'checked' : ''}><span>${l}</span></label>`).join('')}
+    </div></fieldset>
+    ${profile.sciatique ? '<label class="check"><input type="checkbox" id="pauseBack" checked> Garder la routine dos / sciatique douce (12 min, optionnelle, seulement si elle ne réveille pas de douleur)</label>' : ''}
+    <button data-pause="start">Commencer la pause</button>
+  </section>`;
+}
+
 function renderSettings() {
   const cfg = src.getConfig();
   return `
@@ -603,6 +640,7 @@ function renderSettings() {
       </ul>
       <button id="openWizard">📝 Refaire le questionnaire</button>
     </section>
+    ${pauseCard()}
     <section class="card">
       <h3>Réglage avancé</h3>
       <label>VDOT manuel (prioritaire sur tes records et tes entraînements) <input id="vdotOverride" type="number" step="0.5" min="25" max="85" value="${h(profile.vdotOverride)}"></label>
@@ -655,6 +693,7 @@ function renderSheet() {
     <button class="opt wide off" data-sheet="off"><b>Journée off</b><small>Rien du tout ce jour-là : ni course, ni renfo, ni étirements (rendez-vous, voyage…). Le renfo est reporté si possible.</small></button>
     <div class="row reasons"><span class="small muted">Pourquoi ?</span>${Object.entries(REASONS).map(([k, l]) => `<button class="chipbtn ${sheet.reason === k ? 'on' : ''}" aria-pressed="${sheet.reason === k}" data-sheet="reason|${k}">${l}</button>`).join('')}</div>
     <p class="small hint">« Fatigué » ou « Malade » allègent les jours suivants. « Douleur » : indique laquelle dans « Comment tu te sens » pour que le plan s'adapte.</p>`}
+    <button class="ghost wide" data-sheet="pause">⏸ Faire une pause de plusieurs jours</button>
     <button class="ghost wide" data-sheet="close">Fermer</button>
   </div>`;
 }
@@ -664,6 +703,7 @@ function sheetAction(a) {
   const date = sheet.date;
   const today = ymd(new Date());
   if (act === 'close') { sheet = null; return renderSheet(); }
+  if (act === 'pause') { sheet = null; renderSheet(); tab = 'settings'; location.hash = tab; render(); $('#pauseCard')?.scrollIntoView(); return; }
   if (act === 'reason') { sheet.reason = sheet.reason === arg ? null : arg; return renderSheet(); }
   if (act === 'undo') {
     delete skips[date];
@@ -687,6 +727,34 @@ function sheetAction(a) {
   sheet = null;
   renderSheet();
   render();
+}
+
+function pauseAction(a) {
+  const today = ymd(new Date());
+  const pauses = [...(profile.pauses || [])].filter((p) => !p.to || p.to >= addD(today, -120));
+  const p = pauses.find((x) => !x.to || x.to >= today);
+  if (a === 'start') {
+    const from = $('#pauseFrom')?.value || today;
+    if (from < today) return toast('Choisis une date à partir d\'aujourd\'hui.', true);
+    const len = Number(document.querySelector('input[name=pauseLen]:checked')?.value || 21);
+    pauses.push({ from, to: len ? addD(from, len - 1) : null, keepBack: !!$('#pauseBack')?.checked });
+    toast(len ? `Pause jusqu'au ${fmtDay(addD(from, len - 1), false)}. Repose-toi bien !` : 'Pause commencée. Repose-toi bien !');
+    tab = 'today'; location.hash = tab;
+  } else if (p && a === 'resume') {
+    if (p.from > today) pauses.splice(pauses.indexOf(p), 1); // pause pas encore commencée
+    else p.to = today;
+    toast('Reprise demain, en douceur.');
+  } else if (p && a === 'extend') {
+    p.to = addD(p.to, 7);
+    toast(`Pause prolongée jusqu'au ${fmtDay(p.to, false)}.`);
+  } else if (p && a === 'cancel') {
+    pauses.splice(pauses.indexOf(p), 1);
+    toast('Pause annulée.');
+  }
+  profile.pauses = pauses;
+  save('profile', profile);
+  render();
+  window.scrollTo(0, 0);
 }
 
 function syncLabel() {
@@ -750,6 +818,7 @@ document.addEventListener('click', async (e) => {
   const t = e.target.closest('button');
   if (!t) return;
   if (t.dataset.sheet) return sheetAction(t.dataset.sheet);
+  if (t.dataset.pause) return pauseAction(t.dataset.pause);
   if (t.dataset.wk) { const i = t.dataset.wk === 'close' ? null : Number(t.dataset.wk); statWeek = statWeek === i ? null : i; render(); return; }
   if (t.dataset.tab || t.dataset.go) { tab = t.dataset.tab || t.dataset.go; location.hash = tab; if (tab === 'today') selDay = null; render(); window.scrollTo(0, 0); return; }
   if (t.dataset.sel) { selDay = t.dataset.sel === ymd(new Date()) ? null : t.dataset.sel; render(); return; }

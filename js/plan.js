@@ -285,6 +285,28 @@ export function othersOn(profile, d) {
   return (profile.otherSports || []).filter((o) => (o.days || []).includes(d));
 }
 
+// --- Pauses (repos volontaire, gêne) ---
+const dayMs = 864e5;
+/** Pause qui couvre ce jour (ymd), ou null. `to` vide = jusqu'à nouvel ordre. */
+export function pauseOn(pauses, d) {
+  return (pauses || []).find((p) => d >= p.from && (!p.to || d <= p.to)) || null;
+}
+/** Effet des pauses sur une semaine : jours de pause, semaine sautée, reprise progressive. */
+export function pauseWeek(pauses, start) {
+  let pauseDays = 0;
+  for (let k = 0; k < 7; k++) if (pauseOn(pauses, ymd(addDays(start, k)))) pauseDays++;
+  let resume = null, factor = 1;
+  for (const p of pauses || []) {
+    if (!p.to) continue;
+    const back = addDays(new Date(p.to + 'T00:00'), 1);
+    const len = Math.round((back - new Date(p.from + 'T00:00')) / dayMs);
+    const r = Math.round((start - startOfWeek(back)) / (7 * dayMs));
+    const steps = len >= 8 ? [0.7, 0.85] : [0.85];
+    if (r >= 0 && r < steps.length) { resume = r; factor = steps[r]; }
+  }
+  return { pauseDays, skip: pauseDays >= 4 && resume == null, resume, factor };
+}
+
 /** Génère le plan depuis la semaine en cours jusqu'à l'objectif (ou 4 semaines glissantes). */
 export function buildPlan(profile, metrics, checkins, today = new Date()) {
   today = new Date(today);
@@ -354,24 +376,30 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
   const doneKm = Object.fromEntries((metrics.weeks || []).map((w) => [ymd(w.start), w.km]));
   /** Volume de la semaine suivante selon la part de l'objectif réellement courue. */
   const adapt = (vol, ratio) => (ratio >= 0.8 ? Math.min(cap, vol * (1 + rate)) : ratio >= 0.5 ? vol : Math.max(Math.min(8, baseline), vol * 0.9));
+  const pw = (st) => pauseWeek(profile.pauses, st);
   let v = baseline;
   let prevRatio = 1;
   let lastPast = null;
+  let eff = 0; // semaines « actives » (hors pause) : rythme des semaines allégées
   for (let g = 0; g < elapsed; g++) {
     const st = addDays(startWk, 7 * g);
-    const dl = g % 4 === 3;
-    if (!dl && g > 0) v = adapt(v, prevRatio);
-    const tgt = (dl ? v * 0.75 : v) * (WEEK_MODES[profile.weekModes?.[ymd(st)]]?.factor ?? 1);
+    const pz = pw(st);
+    if (pz.skip) { prevRatio = null; lastPast = null; continue; } // semaine de pause : ni progression, ni jugement
+    const dl = eff % 4 === 3 && pz.resume == null;
+    if (!dl && eff > 0 && pz.resume == null) v = adapt(v, prevRatio);
+    const tgt = (dl ? v * 0.75 : v) * pz.factor * (WEEK_MODES[profile.weekModes?.[ymd(st)]]?.factor ?? 1);
     const done = doneKm[ymd(st)];
     // 1re semaine souvent partielle (questionnaire rempli en cours de semaine) : elle ne freine pas la progression.
-    prevRatio = g === 0 || done == null || tgt <= 0 ? 1 : done / tgt;
-    lastPast = { tgt, done, ratio: prevRatio, first: g === 0 };
+    prevRatio = g === 0 || pz.pauseDays ? 1 : done == null || tgt <= 0 ? 1 : done / tgt;
+    lastPast = { tgt, done, ratio: prevRatio, first: g === 0 || pz.pauseDays > 0, resume: pz.resume };
+    if (pz.resume != null) eff = 0; else eff++; // après une reprise, le cycle des semaines allégées repart de zéro
   }
   if (elapsed) {
     explain.push(`Semaine ${elapsed + 1} de ton plan (commencé le ${startWk.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}).`);
-    if (lastPast && !lastPast.first && lastPast.done != null) {
+    if (lastPast?.resume != null && pw(wk0).resume == null) explain.push('Reprise après ta pause terminée : retour à ton volume d\'avant la pause, puis la progression reprend.');
+    else if (lastPast && !lastPast.first && lastPast.done != null) {
       const pct = Math.round(lastPast.ratio * 100);
-      explain.push(`Semaine dernière : ${lastPast.done.toFixed(0)} km courus sur ${Math.round(lastPast.tgt)} prévus (${pct} %) → ${elapsed % 4 === 3 ? 'semaine allégée prévue de toute façon' : pct >= 80 ? 'le volume progresse' : pct >= 50 ? 'on garde le même volume' : 'le volume baisse un peu pour reprendre en douceur'}.`);
+      explain.push(`Semaine dernière : ${lastPast.done.toFixed(0)} km courus sur ${Math.round(lastPast.tgt)} prévus (${pct} %) → ${eff % 4 === 3 ? 'semaine allégée prévue de toute façon' : pct >= 80 ? 'le volume progresse' : pct >= 50 ? 'on garde le même volume' : 'le volume baisse un peu pour reprendre en douceur'}.`);
     }
   }
   let longPrev = Math.max(Number(profile.longestRecentKm) || metrics.longest || 0, 4);
@@ -385,13 +413,15 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
     const fromEnd = nWeeks - 1 - i;
     const mode = WEEK_MODES[profile.weekModes?.[ymd(start)]] ? profile.weekModes[ymd(start)] : 'normale';
     const M = WEEK_MODES[mode];
-    const gw = elapsed + i; // n° de semaine depuis le début du plan
-    const deload = phase !== 'affûtage' && gw % 4 === 3;
+    const pz = pw(start);
+    const gw = eff; // n° de semaine active depuis le début du plan (les semaines de pause ne comptent pas)
+    if (pz.resume != null) eff = 0; else if (!pz.skip) eff++;
+    const deload = phase !== 'affûtage' && !pz.skip && pz.resume == null && gw % 4 === 3;
     let target;
     if (phase === 'affûtage') target = peak * TAPER[goal.taper][fromEnd];
     else if (deload) target = v * 0.75;
-    else { if (gw > 0) v = i === 0 ? adapt(v, prevRatio) : Math.min(cap, v * (1 + rate)); target = v; peak = Math.max(peak, v); }
-    target *= M.factor;
+    else { if (gw > 0 && !pz.skip && pz.resume == null) v = i === 0 ? adapt(v, prevRatio) : Math.min(cap, v * (1 + rate)); target = v; peak = Math.max(peak, v); }
+    target *= M.factor * pz.factor;
 
     let qCount = phase === 'affûtage' ? 1 : days.length >= 5 ? 2 : 1;
     if (days.length <= 2) qCount = phase === 'foncier' ? 0 : 1;
@@ -399,6 +429,8 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
     if (phase !== 'foncier' && priority !== 'autres') qCount = Math.max(qCount, 1);
     if (priority === 'autres') qCount = Math.min(qCount, hardCount >= 2 ? 0 : 1);
     if (deload) qCount = Math.min(qCount, 1);
+    if (pz.resume === 0) qCount = 0; // reprise : que de l'endurance la 1re semaine
+    else if (pz.resume != null) qCount = Math.min(qCount, 1);
     qCount = Math.max(0, Math.min(qCount, maxQ, M.qMax, days.length - 1));
 
     const weekStatus = i === 0 ? status : { level: 'ok' };
@@ -525,8 +557,18 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
       coreDays.forEach((x) => x.routines.push('core'));
     }
 
+    // Jours de pause : rien de prévu (routine dos douce si tu l'as gardée).
+    for (const x of out) {
+      const p = pauseOn(profile.pauses, x.ymd);
+      if (!p) continue;
+      x.session = { type: 'rest', paused: true, title: 'Pause', km: 0, desc: 'Ton corps se repose : pas de course ni de renfo. Marche, vélo tranquille ou mobilité douce si ça te fait du bien, toujours sans douleur.' };
+      x.routines = p.keepBack && profile.sciatique ? ['sciatique'] : [];
+      x.others = x.others || [];
+    }
+    if (pz.resume != null) explain.push(`Semaine du ${start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} : reprise après ta pause, volume à ${Math.round(pz.factor * 100)} %${pz.resume === 0 ? ', uniquement de l\'endurance' : ', une séance de qualité au maximum'}.`);
+
     weeks.push({
-      start, phase, deload, mode, status: weekStatus,
+      start, phase, deload, mode, status: weekStatus, pause: pz,
       targetKm: Math.round(out.reduce((s, x) => s + x.session.km, 0)),
       days: out,
     });
