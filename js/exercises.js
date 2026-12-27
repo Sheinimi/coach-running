@@ -235,6 +235,20 @@ export const ROUTINES = {
     when: 'Quand tu veux, sauf dans l\'heure qui suit le réveil (les disques sont alors plus gonflés et plus sensibles).',
     ex: ['glissement_sciatique', 'chat_vache', 'curl_up_mcgill', 'bird_dog', 'planche_laterale_mcgill', 'piriforme'],
   },
+  sciatique_doux: {
+    name: 'Dos apaisé (reprise sciatique)',
+    duration: '10 min',
+    icon: '🩹',
+    when: 'Chaque jour, idéalement 2 fois (matin et soir), mais pas dans l\'heure qui suit le réveil. Toujours sans douleur : un exercice qui fait descendre la gêne dans la jambe est mis de côté.',
+    ex: ['glissement_sciatique', 'chat_vache', 'curl_up_mcgill', 'bird_dog', 'pont_iso'],
+  },
+  sciatique_renfo: {
+    name: 'Renfo reprise sciatique',
+    duration: '20 min',
+    icon: '🏋️',
+    when: 'Un jour sans course de préférence, ou plusieurs heures après ton footing. Effort modéré : la gêne ne doit pas dépasser « Légère » pendant ni le lendemain.',
+    ex: ['pont_iso', 'ischio_iso', 'clamshell', 'dead_bug', 'mollets_excentriques'],
+  },
   core: {
     name: 'Renfo coureur',
     duration: '25 min',

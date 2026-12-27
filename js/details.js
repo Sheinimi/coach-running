@@ -53,6 +53,15 @@ export function sessionDetail(s, P, hrMax, profile) {
     return { steps, terrain, watch, total };
   }
 
+  if (s.rehab && s.minutes) {
+    steps.push({ name: 'Avant', what: '5 min de marche rapide', pace: '', hr: '', rpe: '', feel: '', note: 'Pour chauffer le dos et les hanches en douceur.' });
+    steps.push(step('Footing de reprise', `${s.minutes} min`, `${fmtPace(P.Eslow)}/km ou plus lent`, 'rec', hrMax, 'Au temps, pas à la distance. Petits pas, cadence rapide, buste droit. Gêne « Légère » acceptée ; si elle devient « Gênante » ou descend dans la jambe : marche et rentre.'));
+    steps.push({ name: 'Après', what: '5-10 min', pace: '', hr: '', rpe: '', feel: '', note: 'Étirements doux (routine « après la course », sans étirer les ischios), puis note ta gêne demain matin.' });
+    terrain.push('Plat et sol souple (chemin, parc) : pas de côtes ni de longues descentes, qui chargent le bas du dos.');
+    watch.push('Activité Course, Auto Lap à 1 km. Regarde le chrono plutôt que l\'allure : le but est de tenir la durée, lentement.');
+    return { steps, terrain, watch, total: s.minutes + 10 };
+  }
+
   if (s.type === 'easy' || s.type === 'long') {
     const rec = s.recovery;
     const z = rec ? 'rec' : 'E';

@@ -1,5 +1,5 @@
 import * as src from './intervals.js';
-import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODES, PROGRESSION, startOfWeek, pauseOn } from './plan.js';
+import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODES, PROGRESSION, startOfWeek, pauseOn, REHAB_LEVELS, REHAB_MINUTES } from './plan.js';
 import { openGuide } from './guide.js';
 import { STEPS, renderWizard, otherRow } from './wizard.js';
 import { sessionFeedback, FEELINGS } from './feedback.js';
@@ -83,6 +83,7 @@ function recompute() {
 
 // ---------- Séances déplacées / sautées ----------
 const HARD = ['quality', 'long', 'race'];
+const RENFO = ['itb', 'core', 'sciatique_renfo'];
 const SESSION_R = ['activation', 'post_run'];
 const REASONS = { temps: 'Pas le temps', fatigue: 'Fatigué', douleur: 'Douleur', malade: 'Malade' };
 const dayLabel = (d) => `${DAY_NAMES[(d.date.getDay() + 6) % 7].toLowerCase()} ${d.date.getDate()}`;
@@ -97,7 +98,7 @@ function swapDays(a, b) {
   // Jamais de vrai renfo le jour d'une séance exigeante : il part sur l'autre jour s'il est léger.
   for (const [x, y] of [[a, b], [b, a]]) {
     if (!HARD.includes(x.session.type)) continue;
-    const renfo = x.routines.filter((r) => ['itb', 'core'].includes(r));
+    const renfo = x.routines.filter((r) => RENFO.includes(r));
     x.routines = x.routines.filter((r) => !renfo.includes(r));
     if (!HARD.includes(y.session.type)) renfo.forEach((r) => { if (!y.routines.includes(r)) y.routines.push(r); });
   }
@@ -135,7 +136,7 @@ function applyOverrides() {
 /** Journée off : ni course, ni renfo, ni étirements. Le renfo part sur le prochain jour léger s'il y en a un. */
 function dayOff(d, days, sk) {
   const orig = d.session;
-  const renfo = d.routines.filter((r) => ['itb', 'core'].includes(r));
+  const renfo = d.routines.filter((r) => RENFO.includes(r));
   d.routines = [];
   const moved = [];
   const i = days.indexOf(d);
@@ -144,7 +145,7 @@ function dayOff(d, days, sk) {
     const t = days.slice(i + 1).find((x, k) => {
       const next = days[i + 2 + k];
       return x.ymd < wkEnd && ['rest', 'easy'].includes(x.session.type) && !skips[x.ymd]
-        && !x.routines.some((y) => ['itb', 'core'].includes(y))
+        && !x.routines.some((y) => RENFO.includes(y))
         && !(next && HARD.includes(next.session.type)) && !x.others?.some((o) => o.intensity === 'dur');
     });
     if (t) { t.routines.push(r); moved.push(`${ROUTINES[r].name.toLowerCase()} → ${dayLabel(t)}`); }
@@ -313,11 +314,12 @@ function statusBanner() {
   return `<div class="banner ${cls}">
     ${st.level !== 'ok' ? `<b>${st.level === 'protection' ? '🛑 Mode protection' : '⚠️ Mode prudence'}</b>` : ''}
     <ul>${[...st.reasons, ...plan.warnings].map((r) => `<li>${h(r)}</li>`).join('')}</ul>
-    ${st.maxPain >= 5 ? '<p class="small">Si la douleur irradie sous le genou, s\'accompagne d\'engourdissement, de perte de force ou ne diminue pas en quelques jours, consulte un médecin ou un kiné.</p>' : ''}
+    ${st.maxPain >= 5 || st.irr ? '<p class="small">Si la douleur irradie sous le genou, s\'accompagne d\'engourdissement, de perte de force ou ne diminue pas en quelques jours, consulte un médecin ou un kiné.</p>' : ''}
   </div>`;
 }
 
 const PAIN = [[0, 'Aucune'], [2, 'Légère'], [4, 'Gênante'], [6, 'Forte'], [8, 'Très forte']];
+const IRR = [[0, 'Non'], [1, 'Fesse ou cuisse'], [2, 'Sous le genou']];
 const FATIGUE = [[1, 'En forme'], [2, 'Normal'], [3, 'Fatigué'], [4, 'Très fatigué'], [5, 'Épuisé']];
 
 function checkinCard(date) {
@@ -332,12 +334,15 @@ function checkinCard(date) {
     <h3>Comment tu te sens aujourd'hui ?</h3>
     ${profile.itb ? scale('itb', 'Genou externe (essuie-glace)', PAIN) : ''}
     ${profile.sciatique ? scale('sciatique', 'Sciatique', PAIN) : ''}
+    ${profile.sciatique ? scale('irr', 'Ça descend dans la jambe ?', IRR) : ''}
     ${scale('fatigue', 'Fatigue', FATIGUE)}
-    <p class="small muted">Le plan s'adapte : douleur « Gênante » → moins d'intensité ; « Forte » → mode protection ; « Très fatigué » → semaine allégée.</p>
+    <p class="small muted">${plan.rehab
+      ? 'La reprise sciatique avance avec ces réponses : « Aucune » ou « Légère » plusieurs jours → palier suivant ; « Gênante » → on garde le même palier ; « Forte » ou une gêne qui descend sous le genou → retour au niveau 1 pour quelques jours.'
+      : 'Le plan s\'adapte : douleur « Gênante » → moins d\'intensité ; « Forte » ou gêne sous le genou → mode protection ; « Très fatigué » → semaine allégée.'}</p>
   </section>`;
 }
 
-const STEP_OF = { activation: 0, post_run: 2, itb: 3, core: 3, sciatique: 4 };
+const STEP_OF = { activation: 0, post_run: 2, itb: 3, core: 3, sciatique_renfo: 3, sciatique: 4, sciatique_doux: 4 };
 const STEP_TXT = ['Avant la séance', 'Séance', 'Juste après', 'Dans la journée', 'Quand tu veux'];
 const routineDone = (d, r) => routineEx(r, profile).every((x) => done[d]?.[r]?.[x]);
 
@@ -351,7 +356,7 @@ function timeline(day, today) {
   return `<div class="tl">${items.map((it) => it.k === 1 ? `
     <div class="tl-step ${ran ? 'done' : ''}">
       <div class="tl-lbl"><span>${STEP_TXT[1]}${s.km ? ` · ${s.km} km` : ''}</span>${canMove ? `<button class="icon" data-more="${day.ymd}" aria-label="Déplacer, sauter la séance ou poser une journée off">⋯</button>` : ''}</div>
-      ${sessionCard(day, s.type !== 'rest' || s.off || s.skipped)}
+      ${sessionCard(day, s.type !== 'rest' || s.off || s.skipped || s.rehab)}
       ${s.pace && s.type !== 'rest' ? `<p class="small muted">Allure cible : <b>${fmtPace(s.pace)}/km</b></p>` : ''}
     </div>` : `
     <div class="tl-step ${routineDone(day.ymd, it.r) ? 'done' : ''}">
@@ -372,7 +377,66 @@ function weekStrip(sel, today) {
 const addD = (d, n) => ymd(new Date(new Date(d + 'T12:00').getTime() + n * 864e5));
 const fmtDay = (d, long = true) => new Date(d + 'T12:00').toLocaleDateString('fr-FR', long ? { weekday: 'long', day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long' });
 /** Pause en cours ou à venir. */
-const currentPause = (today) => (profile.pauses || []).find((p) => !p.to || p.to >= today) || null;
+const currentPause = (today) => (profile.pauses || []).find((p) => !p.kind && (!p.to || p.to >= today)) || null;
+/** Reprise sciatique en cours (elle commence toujours le jour où on la lance). */
+const currentRehab = (today) => (profile.pauses || []).find((p) => p.kind === 'rehab' && p.from <= today && (!p.to || p.to >= today)) || null;
+
+const LVL_TXT = { 1: 'niveau 1 · Apaiser', 2: 'niveau 2 · Renforcer et recourir' };
+function rehabBanner(today, compact = false) {
+  const r = plan.rehab;
+  if (!r) return '';
+  const auto = r.level !== r.nominal;
+  const lines = [];
+  if (auto) lines.push('Gêne forte ou qui descend sous le genou ces 3 derniers jours : retour automatique au niveau 1, sans course. Le niveau 2 reprendra à 20 min quand ce sera passé 3 jours de suite.');
+  else if (r.orange) lines.push('Gêne « Gênante » ces derniers jours : on reste un cran en dessous, le temps que ça se calme.');
+  if (r.level === 1) lines.push('Pas de course. Chaque jour : 20-30 min de marche et la routine « Dos apaisé ». Note ta gêne chaque jour : dès qu\'elle reste « Légère » ou « Aucune » quelques jours, tu pourras passer au niveau 2.');
+  else lines.push(`Footings de ${r.minutes} min très lents en ce moment, +5 min par semaine si la gêne reste « Légère » (jusqu'à ${REHAB_MINUTES[REHAB_MINUTES.length - 1]} min). Routine dos chaque jour, renfo de reprise 3 fois par semaine.`);
+  const btns = [];
+  const last = r.entry.to === today;
+  if (last) lines.unshift('Dernier jour de reprise aujourd\'hui : le plan normal reprend demain, en douceur.');
+  if (r.suggestUp && !last) btns.push('<button class="small" data-rehab="lvl2">Passer au niveau 2</button>');
+  if (r.suggestNormal && !last) btns.push('<button class="small" data-rehab="end">Reprendre le plan normal demain</button>');
+  return `<div class="banner ${r.consult ? 'warn' : 'info'} rehab-banner">
+    <b>🩹 Reprise sciatique · ${LVL_TXT[r.level]}</b>
+    ${compact ? '' : lines.map((x) => `<p class="small">${h(x)}</p>`).join('')}
+    ${!compact && r.suggestUp ? '<p class="small"><b>✔ Ta gêne reste légère depuis plusieurs jours : tu peux passer au niveau 2 (footings courts).</b></p>' : ''}
+    ${!compact && r.suggestNormal ? '<p class="small"><b>✔ Footings de 35 min et plus, sans gêne depuis une semaine : tu peux reprendre le plan normal (70 % de ton volume d\'avant, puis 85 %).</b></p>' : ''}
+    ${!compact && r.level === 2 ? '<p class="small muted">Règle de la gêne pendant la course : « Légère » acceptée, « Gênante » ou qui descend dans la jambe → marche et rentre. Le lendemain matin, pas pire qu\'avant.</p>' : ''}
+    ${r.consult ? `<p class="small"><b>${r.irr2 ? 'Gêne qui descend sous le genou' : 'Gêne forte'} :</b> si ça ne se calme pas en quelques jours, fais le point avec ton médecin ou ton kiné.</p>` : ''}
+    ${compact ? '' : '<p class="small muted">Consulte sans attendre en cas de perte de force dans la jambe, d\'engourdissement entre les jambes ou de troubles urinaires.</p>'}
+    ${btns.length && !compact ? `<div class="row">${btns.join('')}</div>` : ''}
+  </div>`;
+}
+
+function rehabCard() {
+  const today = ymd(new Date());
+  const r = currentRehab(today);
+  if (r) {
+    const st = plan.rehab;
+    const lvl = st?.nominal ?? 1;
+    return `<section class="card" id="rehabCard"><h3>🩹 Reprise sciatique</h3>
+      <p>En cours depuis le ${fmtDay(r.from, false)}, ${LVL_TXT[lvl]}${st && st.level !== lvl ? ' (niveau 1 automatique en ce moment : gêne récente)' : ''}.</p>
+      ${r.to === today ? '<p class="small"><b>Dernier jour aujourd\'hui : plan normal dès demain.</b></p><div class="row"><button class="ghost small" data-rehab="continue">Finalement, continuer la reprise</button></div>' : `<div class="row">
+        ${lvl === 1 ? '<button class="small" data-rehab="lvl2">Passer au niveau 2</button>' : '<button class="ghost small" data-rehab="lvl1">Revenir au niveau 1</button>'}
+        <button class="${st?.suggestNormal ? 'small' : 'ghost small'}" data-rehab="end">Reprendre le plan normal demain</button>
+        ${r.from === today ? '<button class="ghost small" data-rehab="cancel">Annuler</button>' : ''}
+      </div>`}
+      <p class="small muted">Le plan normal reprend ensuite progressivement : après une semaine d'arrêt ou plus, 70 % de ton volume d'avant la 1re semaine (que de l'endurance), puis 85 %.</p>
+    </section>`;
+  }
+  const pz = currentPause(today);
+  return `<section class="card" id="rehabCard"><h3>🩹 Reprise sciatique</h3>
+    <p class="small">Met le renfo dos / sciatique au premier plan et reprend la course au rythme de ta gêne, que tu notes chaque jour dans « Aujourd'hui ».</p>
+    <div class="choices">
+      <label class="choice"><input type="radio" name="rehabLvl" value="1" ${pz ? 'checked' : ''}><span><b>Niveau 1 · Apaiser</b><br><small>La gêne est encore là (assis, au réveil, en marchant). Pas de course : marche 20-30 min et routine « Dos apaisé » (10 min) chaque jour.</small></span></label>
+      <label class="choice"><input type="radio" name="rehabLvl" value="2" ${pz ? '' : 'checked'}><span><b>Niveau 2 · Renforcer et recourir</b><br><small>Gêne légère ou absente au quotidien. Footings très lents de 20 min, +5 min par semaine jusqu'à 40 min, routine dos chaque jour et renfo de reprise 3 fois par semaine.</small></span></label>
+    </div>
+    ${pz ? '<p class="small muted">Ta pause en cours s\'arrête et la reprise sciatique prend le relais dès aujourd\'hui.</p>' : ''}
+    <p class="small muted">Le niveau s'ajuste tout seul : gêne forte ou qui descend sous le genou → niveau 1 automatique ; gêne « Gênante » → le palier de course attend.</p>
+    <button data-rehab="start">Commencer la reprise sciatique</button>
+  </section>`;
+}
+
 
 function pauseBanner(today) {
   const p = currentPause(today);
@@ -402,34 +466,35 @@ function renderToday() {
   return `
     ${!profile.onboarded ? '<div class="banner info"><b>Personnalise ton plan</b><p class="small">Réponds à quelques questions (volume habituel, vrais records, autres sports…) pour un plan à ta mesure.</p><button id="openWizard">Répondre au questionnaire</button></div>' : ''}
     ${pauseBanner(today)}
-    ${statusBanner()}
+    ${plan.rehab ? rehabBanner(today) : statusBanner()}
     ${weekStrip(sel, today)}
     ${fb}
+    ${isToday && plan.rehab ? checkinCard(today) : ''}
     <section class="card">
       <div class="row between"><h2>${isToday ? 'Aujourd\'hui' : DAY_NAMES[(day.date.getDay() + 6) % 7]} <small class="muted">${day.date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}</small></h2>
-      <span class="pill">${h(week.phase)}${week.deload ? ' · allègement' : ''}</span></div>
+      <span class="pill">${day.rehab ? `Reprise · niv. ${day.rehab.level}` : `${h(week.phase)}${week.deload ? ' · allègement' : ''}`}</span></div>
       ${!isToday ? `<button class="ghost small" data-sel="${today}">← Revenir à aujourd'hui</button>` : ''}
       ${timeline(day, today)}
       ${nextR ? `<button class="cta" data-guide="${day.ymd}|${nextR}">▶ Démarrer : ${h(ROUTINES[nextR].name)}</button>` : ''}
     </section>
-    ${isToday ? checkinCard(today) : ''}
-    <section class="card">${weekModeSelect(week)}</section>
+    ${isToday && !plan.rehab ? checkinCard(today) : ''}
+    ${week.rehab ? '' : `<section class="card">${weekModeSelect(week)}</section>`}
     ${tomorrow ? `<section class="card"><h3>Demain</h3>${sessionCard(tomorrow)}<p class="small muted">${tomorrow.routines.map((r) => ROUTINES[r].icon + ' ' + ROUTINES[r].name).join(' · ')}</p></section>` : ''}
   `;
 }
 
 function renderWeek() {
   const today = ymd(new Date());
-  return `${statusBanner()}` + plan.weeks.map((w, i) => {
+  return `${plan.rehab ? rehabBanner(today, true) : statusBanner()}` + plan.weeks.map((w, i) => {
     const doneKm = w.days.reduce((s, d) => s + runsOn(d.ymd).reduce((t, r) => t + r.distance / 1000, 0), 0);
     return `
     <details class="card week" data-k="wk:${ymd(w.start)}" ${i < 2 ? 'open' : ''}>
       <summary>
         <div><b>Semaine du ${w.start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</b>
-        <div class="small muted">${h(PHASE_TXT[w.phase])}${w.deload ? ' · semaine d\'allègement' : ''}</div></div>
+        <div class="small muted">${w.rehab ? `🩹 Reprise sciatique · ${LVL_TXT[w.rehab.level]}${w.rehab.days < 7 ? ` (${w.rehab.days} j)` : ''}` : `${h(PHASE_TXT[w.phase])}${w.deload ? ' · semaine d\'allègement' : ''}`}</div></div>
         <span class="km">${i === 0 ? `${doneKm.toFixed(0)} / ` : ''}${w.targetKm} km</span>
       </summary>
-      ${weekModeSelect(w)}
+      ${w.rehab ? '' : weekModeSelect(w)}
       ${w.days.map((d) => `
         <div class="dayrow ${d.ymd === today ? 'today' : ''} ${d.ymd < today ? 'past' : ''}">
           <div class="dname">${DAY_NAMES[(d.date.getDay() + 6) % 7].slice(0, 3)} ${d.date.getDate()}</div>
@@ -601,6 +666,8 @@ function pauseCard() {
     <p>${p.from > today ? `Prévue du ${fmtDay(p.from, false)}` : `En cours depuis le ${fmtDay(p.from, false)}`}${p.to ? ` au ${fmtDay(p.to, false)}` : ', sans date de fin'}.</p>
     <div class="row">${p.from > today ? '<button class="ghost small" data-pause="cancel">Annuler la pause</button>' : `<button class="small" data-pause="resume">Je reprends demain</button>${p.to ? '<button class="ghost small" data-pause="extend">Prolonger d\'une semaine</button>' : ''}`}</div>
   </section>`;
+  if (currentRehab(today)) return `<section class="card" id="pauseCard"><h3>⏸ Faire une pause</h3>
+    <p class="small muted">Pendant la reprise sciatique, pas besoin de pause : si la gêne revient, repasse au niveau 1 (plus de course, seulement marche et routine douce).</p></section>`;
   return `<section class="card" id="pauseCard"><h3>⏸ Faire une pause</h3>
     <p class="small muted">Pour laisser ton corps se reposer (gêne, fatigue, coupure) : plus de course ni de renfo pendant la pause, puis une reprise progressive. Les semaines de pause ne comptent pas comme des semaines ratées.</p>
     <label>À partir du <input type="date" id="pauseFrom" value="${today}" min="${today}"></label>
@@ -640,6 +707,7 @@ function renderSettings() {
       </ul>
       <button id="openWizard">📝 Refaire le questionnaire</button>
     </section>
+    ${rehabCard()}
     ${pauseCard()}
     <section class="card">
       <h3>Réglage avancé</h3>
@@ -687,7 +755,7 @@ function renderSheet() {
       <em>${r.tag}</em></button>`).join('') : '<p class="small muted">Aucun autre jour libre dans les 3 jours autour.</p>'}
     <h4>Je ne peux pas ${d.ymd === today ? 'aujourd\'hui' : 'ce jour-là'}</h4>
     <div class="grid2">
-      ${s.type !== 'easy' || s.km > 6 ? '<button class="opt" data-sheet="replace"><b>Remplacer</b><small>par 30 min faciles</small></button>' : ''}
+      ${!s.rehab && (s.type !== 'easy' || s.km > 6) ? '<button class="opt" data-sheet="replace"><b>Remplacer</b><small>par 30 min faciles</small></button>' : ''}
       <button class="opt" data-sheet="skip"><b>Sauter la séance</b><small>renfo et routines gardés</small></button>
     </div>
     <button class="opt wide off" data-sheet="off"><b>Journée off</b><small>Rien du tout ce jour-là : ni course, ni renfo, ni étirements (rendez-vous, voyage…). Le renfo est reporté si possible.</small></button>
@@ -731,11 +799,12 @@ function sheetAction(a) {
 
 function pauseAction(a) {
   const today = ymd(new Date());
-  const pauses = [...(profile.pauses || [])].filter((p) => !p.to || p.to >= addD(today, -120));
-  const p = pauses.find((x) => !x.to || x.to >= today);
+  const pauses = [...(profile.pauses || [])]; // jamais purgées : elles expliquent l'historique de progression
+  const p = pauses.find((x) => !x.kind && (!x.to || x.to >= today));
   if (a === 'start') {
     const from = $('#pauseFrom')?.value || today;
     if (from < today) return toast('Choisis une date à partir d\'aujourd\'hui.', true);
+    if (currentRehab(today)) return toast('Reprise sciatique en cours : repasse plutôt au niveau 1.', true);
     const len = Number(document.querySelector('input[name=pauseLen]:checked')?.value || 21);
     pauses.push({ from, to: len ? addD(from, len - 1) : null, keepBack: !!$('#pauseBack')?.checked });
     toast(len ? `Pause jusqu'au ${fmtDay(addD(from, len - 1), false)}. Repose-toi bien !` : 'Pause commencée. Repose-toi bien !');
@@ -751,6 +820,50 @@ function pauseAction(a) {
     pauses.splice(pauses.indexOf(p), 1);
     toast('Pause annulée.');
   }
+  profile.pauses = pauses;
+  save('profile', profile);
+  render();
+  window.scrollTo(0, 0);
+}
+
+function rehabAction(a) {
+  const today = ymd(new Date());
+  const pauses = [...(profile.pauses || [])];
+  const r = pauses.find((x) => x.kind === 'rehab' && x.from <= today && (!x.to || x.to >= today));
+  if (a === 'start' && !r) {
+    const level = Number(document.querySelector('input[name=rehabLvl]:checked')?.value || 1);
+    const restore = [];
+    // Les pauses en cours ou prévues laissent la place : la reprise commence aujourd'hui.
+    for (const p of [...pauses]) {
+      if (p.kind || (p.to && p.to < today)) continue;
+      restore.push({ ...p });
+      if (p.from >= today) pauses.splice(pauses.indexOf(p), 1);
+      else p.to = addD(today, -1);
+    }
+    pauses.push({ kind: 'rehab', from: today, to: null, levels: [{ from: today, level }], restore });
+    toast(`Reprise sciatique lancée, niveau ${level}. Note ta gêne chaque jour.`);
+    tab = 'today'; location.hash = tab; selDay = null;
+  } else if (r && (a === 'lvl1' || a === 'lvl2')) {
+    const level = a === 'lvl1' ? 1 : 2;
+    const lv = (r.levels ||= [{ from: r.from, level: r.level || 1 }]);
+    if (lv[lv.length - 1].from === today) lv.pop();
+    if (!lv.length || lv[lv.length - 1].level !== level) lv.push({ from: today, level });
+    toast(level === 2 ? 'Niveau 2 : footings de 20 min pour commencer.' : 'Niveau 1 : pas de course, on apaise.');
+  } else if (r && a === 'end') {
+    r.to = today; // aujourd'hui reste un jour de reprise
+    toast('Plan normal dès demain, avec une reprise progressive.');
+  } else if (r && a === 'continue') {
+    r.to = null;
+    toast('La reprise sciatique continue.');
+  } else if (r && a === 'cancel' && r.from === today) {
+    pauses.splice(pauses.indexOf(r), 1);
+    // On remet les pauses telles qu'elles étaient avant.
+    for (const old of r.restore || []) {
+      const cur = pauses.find((p) => !p.kind && p.from === old.from);
+      if (cur) Object.assign(cur, old); else pauses.push(old);
+    }
+    toast('Reprise sciatique annulée.');
+  } else return;
   profile.pauses = pauses;
   save('profile', profile);
   render();
@@ -819,6 +932,7 @@ document.addEventListener('click', async (e) => {
   if (!t) return;
   if (t.dataset.sheet) return sheetAction(t.dataset.sheet);
   if (t.dataset.pause) return pauseAction(t.dataset.pause);
+  if (t.dataset.rehab) return rehabAction(t.dataset.rehab);
   if (t.dataset.wk) { const i = t.dataset.wk === 'close' ? null : Number(t.dataset.wk); statWeek = statWeek === i ? null : i; render(); return; }
   if (t.dataset.tab || t.dataset.go) { tab = t.dataset.tab || t.dataset.go; location.hash = tab; if (tab === 'today') selDay = null; render(); window.scrollTo(0, 0); return; }
   if (t.dataset.sel) { selDay = t.dataset.sel === ymd(new Date()) ? null : t.dataset.sel; render(); return; }
@@ -1004,6 +1118,7 @@ function reminderText(day) {
   const parts = [];
   if (day.session.type !== 'rest' && !runsOn(day.ymd).length) parts.push(`${day.session.title}${day.session.km ? ` (${day.session.km} km)` : ''}`);
   parts.push(...pending.map((r) => ROUTINES[r].name));
+  if (day.rehab && parts.length) parts.push('note ta gêne');
   return parts.length ? parts.join(' · ') : null;
 }
 

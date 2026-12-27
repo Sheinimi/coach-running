@@ -142,16 +142,20 @@ export function resolveVdot(profile, metrics, now = new Date()) {
 /** État de forme : douleurs / fatigue récentes et charge aiguë/chronique (tous sports). */
 export function assessStatus(profile, metrics, checkins, today) {
   const reasons = [];
-  let maxPain = 0, maxFatigue = 0;
+  let maxPain = 0, maxFatigue = 0, irr = false;
   for (let i = 0; i < 3; i++) {
     const c = checkins[ymd(addDays(today, -i))];
     if (!c) continue;
     if (profile.itb) maxPain = Math.max(maxPain, c.itb || 0);
     if (profile.sciatique) maxPain = Math.max(maxPain, c.sciatique || 0);
     maxFatigue = Math.max(maxFatigue, c.fatigue || 0);
+    if (profile.sciatique && c.irr === 2) irr = true;
   }
   let level = 'ok';
-  if (maxPain >= 5) {
+  if (irr) {
+    level = 'protection';
+    reasons.push('Gêne qui descend sous le genou ces 3 derniers jours : pas d\'intensité, volume réduit, priorité aux exercices doux.');
+  } else if (maxPain >= 5) {
     level = 'protection';
     reasons.push(`Douleur ${maxPain}/10 ces 3 derniers jours : pas d'intensité, volume réduit, priorité aux exercices.`);
   } else if (maxPain >= 3) {
@@ -177,7 +181,7 @@ export function assessStatus(profile, metrics, checkins, today) {
   } else if (ratio > 1.3) {
     reasons.push(`${what} en hausse (${Math.round(ratio * 100)} % de ta moyenne) : reste sur les allures prévues.`);
   }
-  return { level, reasons, maxPain, maxFatigue };
+  return { level, reasons, maxPain, maxFatigue, irr };
 }
 
 function phaseFor(i, nWeeks, goal, hasRace) {
@@ -291,12 +295,25 @@ const dayMs = 864e5;
 export function pauseOn(pauses, d) {
   return (pauses || []).find((p) => d >= p.from && (!p.to || d <= p.to)) || null;
 }
+/** Pauses et reprises collées ou qui se chevauchent, fusionnées en blocs continus. */
+function pauseBlocks(pauses) {
+  const ps = (pauses || []).filter((p) => p.from).map((p) => ({ from: p.from, to: p.to || null })).sort((a, b) => (a.from < b.from ? -1 : 1));
+  const out = [];
+  for (const p of ps) {
+    const last = out[out.length - 1];
+    if (last && (last.to == null || p.from <= ymd(addDays(new Date(last.to + 'T00:00'), 1)))) {
+      if (last.to != null && (p.to == null || p.to > last.to)) last.to = p.to;
+    } else out.push(p);
+  }
+  return out;
+}
 /** Effet des pauses sur une semaine : jours de pause, semaine sautée, reprise progressive. */
 export function pauseWeek(pauses, start) {
   let pauseDays = 0;
   for (let k = 0; k < 7; k++) if (pauseOn(pauses, ymd(addDays(start, k)))) pauseDays++;
   let resume = null, factor = 1;
-  for (const p of pauses || []) {
+  // Une pause suivie d'une reprise sciatique compte comme un seul arrêt : la reprise du plan se fait à la fin du tout.
+  for (const p of pauseBlocks(pauses)) {
     if (!p.to) continue;
     const back = addDays(new Date(p.to + 'T00:00'), 1);
     const len = Math.round((back - new Date(p.from + 'T00:00')) / dayMs);
@@ -305,6 +322,121 @@ export function pauseWeek(pauses, start) {
     if (r >= 0 && r < steps.length) { resume = r; factor = steps[r]; }
   }
   return { pauseDays, skip: pauseDays >= 4 && resume == null, resume, factor };
+}
+
+// --- Reprise sciatique ---
+// Niveau 1 « Apaiser » : pas de course, marche et routine dos douce chaque jour.
+// Niveau 2 « Renforcer et recourir » : footings courts et lents qui s'allongent de semaine en semaine si la gêne le permet.
+export const REHAB_LEVELS = {
+  1: { name: 'Apaiser', short: 'pas de course, marche et dos doux chaque jour' },
+  2: { name: 'Renforcer et recourir', short: 'footings courts qui s\'allongent, renfo 3 fois par semaine' },
+};
+export const REHAB_MINUTES = [20, 25, 30, 35, 40];
+const isRed = (c) => !!c && ((c.sciatique || 0) >= 6 || c.irr === 2); // gêne forte ou qui descend sous le genou
+const isOrange = (c) => !!c && (c.sciatique || 0) >= 4; // gêne « Gênante »
+const dayAdd = (d, n) => ymd(addDays(new Date(d + 'T00:00'), n));
+
+/** Niveau choisi pour un jour (historique des changements de niveau). */
+function rehabNominal(p, d) {
+  const lv = p.levels?.length ? p.levels : [{ from: p.from, level: p.level || 1 }];
+  let cur = lv[0];
+  for (const x of lv) if (x.from <= d) cur = x;
+  return cur;
+}
+
+/** État de la reprise sciatique un jour donné, d'après les relevés de gêne. Les jours futurs suivent l'état d'aujourd'hui. */
+export function rehabState(p, d, checkins = {}, todayYmd) {
+  const ref = d < todayYmd ? d : todayYmd;
+  const win = (end, n, f) => Array.from({ length: n }, (_, i) => dayAdd(end, -i)).some((x) => f(checkins[x]));
+  const nom = rehabNominal(p, d);
+  const red = win(ref, 3, isRed);
+  const orange = !red && win(ref, 3, isOrange);
+  const level = red ? 1 : nom.level;
+  let k = 0;
+  if (level === 2) {
+    // Palier de course : +5 min tous les 7 jours sans gêne « Gênante », remis à zéro après une poussée.
+    let anchor = nom.from;
+    for (let x = ref; x >= nom.from; x = dayAdd(x, -1)) if (isRed(checkins[x])) { anchor = dayAdd(x, 1); break; }
+    const periods = Math.floor((new Date(d + 'T00:00') - new Date(anchor + 'T00:00')) / dayMs);
+    for (let j = 0; j < Math.floor(periods / 7); j++) {
+      let held = false;
+      for (let i = 0; i < 7; i++) { const x = dayAdd(anchor, 7 * j + i); if (x <= todayYmd && isOrange(checkins[x])) held = true; }
+      if (!held) k++;
+    }
+    if (orange) k = Math.max(0, k - 1);
+  }
+  return { level, nominal: nom.level, levelFrom: nom.from, red, orange, k, minutes: REHAB_MINUTES[Math.min(k, REHAB_MINUTES.length - 1)] };
+}
+
+/** Conseils du jour pendant la reprise sciatique. */
+function rehabAdvice(p, st, checkins, todayYmd) {
+  const last = (n) => Array.from({ length: n }, (_, i) => checkins[dayAdd(todayYmd, -i)]).filter((c) => c && c.sciatique != null);
+  const l5 = last(5), l7 = last(7);
+  const irr2 = [0, 1, 2].some((i) => checkins[dayAdd(todayYmd, -i)]?.irr === 2);
+  const strong = [0, 1, 2].some((i) => (checkins[dayAdd(todayYmd, -i)]?.sciatique || 0) >= 6);
+  const up = st.nominal === 1 && !st.red && l5.length >= 3 && l5.every((c) => c.sciatique <= 2 && c.irr !== 2);
+  const normal = st.nominal === 2 && st.level === 2 && !st.orange && st.k >= 3 && l7.length >= 4 && l7.every((c) => c.sciatique <= 2 && (c.irr || 0) === 0);
+  return { suggestUp: up, suggestNormal: normal, consult: irr2 || strong, irr2, strong };
+}
+
+/** Choisit n jours de course les plus espacés possible parmi ceux de l'athlète. */
+function spacedDays(days, n) {
+  if (days.length <= n) return [...days];
+  let best = null, bestGap = -1;
+  const combos = (from, k, acc) => {
+    if (acc.length === k) {
+      const gaps = acc.map((x, i) => (i ? x - acc[i - 1] : x + 7 - acc[acc.length - 1]));
+      const g = Math.min(...gaps);
+      if (g > bestGap) { bestGap = g; best = [...acc]; }
+      return;
+    }
+    for (let i = from; i < days.length; i++) combos(i + 1, k, [...acc, days[i]]);
+  };
+  combos(0, n, []);
+  return best;
+}
+
+/** Remplace le contenu d'une semaine par la reprise sciatique, jour par jour. */
+function applyRehab(out, profile, checkins, todayYmd, P) {
+  const runDays = [...(profile.days?.length ? profile.days : [1, 3, 6])].map(Number).sort((a, b) => a - b);
+  // Jours de course de la semaine : 2 au premier palier, puis 3.
+  const st0 = out.map((x) => { const p = pauseOn(profile.pauses, x.ymd); return p?.kind === 'rehab' ? rehabState(p, x.ymd, checkins, todayYmd) : null; });
+  const firstLvl2 = st0.find((s) => s && s.level === 2);
+  const nRuns = firstLvl2 ? (firstLvl2.k === 0 ? 2 : 3) : 0;
+  const runSet = new Set(spacedDays(runDays, nRuns));
+  const renfoCands = [];
+  out.forEach((x, d) => {
+    const st = st0[d];
+    if (!st) return;
+    const others = x.others || [];
+    const otherTxt = others.length ? ' Ton autre sport : seulement s\'il ne réveille pas la gêne, en version tranquille.' : '';
+    x.rehab = st;
+    if (st.level === 1) {
+      x.session = { type: 'rest', rehab: true, title: 'Marche 20-30 min', km: 0,
+        desc: `Reprise sciatique, niveau 1 (Apaiser) : pas de course. Marche 20 à 30 min à allure confortable, en une ou deux fois : bouger aide le nerf à se calmer, rester assis longtemps l'irrite. Change de position toutes les 30-45 min dans la journée.${otherTxt}` };
+      x.routines = ['sciatique_doux'];
+    } else {
+      const run = runSet.has(d);
+      if (run) {
+        const km = Math.round(((st.minutes * 60) / P.Eslow) * 2) / 2;
+        x.session = { type: 'easy', recovery: true, rehab: true, minutes: st.minutes, title: `Footing de reprise ${st.minutes} min`, km, pace: P.Eslow,
+          desc: `${st.minutes} min de footing très lent (${fmtPace(P.Eslow)}/km ou plus lent), sur du plat et un sol souple si possible, au temps et pas à la distance. Règle de la gêne : elle peut rester « Légère » pendant la course ; si elle devient « Gênante » ou descend dans la jambe, passe à la marche et rentre. Le lendemain matin, elle ne doit pas être pire qu'avant : sinon, le palier suivant attendra.${otherTxt}` };
+        x.routines = ['sciatique', 'post_run'];
+      } else {
+        x.session = { type: 'rest', rehab: true, title: 'Repos actif', km: 0,
+          desc: `Pas de course aujourd'hui. Marche 20-30 min si tu en as envie, et évite de rester assis longtemps.${otherTxt}` };
+        x.routines = ['sciatique'];
+        renfoCands.push(x);
+      }
+    }
+  });
+  // Renfo de reprise jusqu'à 3 fois par semaine, un jour sans course et jamais deux jours de suite.
+  {
+    const picked = [];
+    const ok = (x) => !picked.some((y) => Math.abs(out.indexOf(y) - out.indexOf(x)) <= 1);
+    for (const x of renfoCands) if (picked.length < 3 && ok(x)) picked.push(x);
+    picked.forEach((x) => x.routines.push('sciatique_renfo'));
+  }
 }
 
 /** Génère le plan depuis la semaine en cours jusqu'à l'objectif (ou 4 semaines glissantes). */
@@ -318,6 +450,8 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
   const warnings = [];
   const explain = [];
   const wk0 = startOfWeek(today);
+  const todayYmd = ymd(today);
+  checkins = checkins || {};
 
   let raceDate = null, nWeeks = 4;
   if (goal.dist && profile.raceDate) {
@@ -560,15 +694,18 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
     // Jours de pause : rien de prévu (routine dos douce si tu l'as gardée).
     for (const x of out) {
       const p = pauseOn(profile.pauses, x.ymd);
-      if (!p) continue;
+      if (!p || p.kind === 'rehab') continue;
       x.session = { type: 'rest', paused: true, title: 'Pause', km: 0, desc: 'Ton corps se repose : pas de course ni de renfo. Marche, vélo tranquille ou mobilité douce si ça te fait du bien, toujours sans douleur.' };
       x.routines = p.keepBack && profile.sciatique ? ['sciatique'] : [];
       x.others = x.others || [];
     }
+    applyRehab(out, profile, checkins, todayYmd, P);
+    const rehabDays = out.filter((x) => x.rehab);
     if (pz.resume != null) explain.push(`Semaine du ${start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} : reprise après ta pause, volume à ${Math.round(pz.factor * 100)} %${pz.resume === 0 ? ', uniquement de l\'endurance' : ', une séance de qualité au maximum'}.`);
 
     weeks.push({
-      start, phase, deload, mode, status: weekStatus, pause: pz,
+      start, phase, deload, mode, status: rehabDays.length ? { level: 'ok' } : weekStatus, pause: pz,
+      rehab: rehabDays.length ? { level: Math.max(...rehabDays.map((x) => x.rehab.level)), days: rehabDays.length } : null,
       targetKm: Math.round(out.reduce((s, x) => s + x.session.km, 0)),
       days: out,
     });
@@ -578,5 +715,13 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
     if (maxSimLoops) explain.push(`Ta plus longue simulation : ${maxSimLoops} boucles. En course, l'adrénaline et les pauses permettent souvent d'en faire 2 à 3 fois plus.`);
     if (laps > Math.max(maxSimLoops, 1) * 3) warnings.push(`Objectif de ${laps} boucles ambitieux : avec ton volume, ta plus longue simulation fera ${maxSimLoops || 1} boucle(s). Un objectif de ${Math.max(2, (maxSimLoops || 1) * 3)} boucles serait plus raisonnable pour une première.`);
   }
-  return { vdot, vdotSource, paces: P, racePace, goal, goalKey, raceDate, status, weeks, warnings, explain, baseline, cap };
+  // Reprise sciatique en cours : état et conseils du jour.
+  let rehab = null;
+  const rp = pauseOn(profile.pauses, todayYmd);
+  if (rp?.kind === 'rehab') {
+    const st = rehabState(rp, todayYmd, checkins, todayYmd);
+    rehab = { entry: rp, ...st, ...rehabAdvice(rp, st, checkins, todayYmd) };
+    explain.unshift(`Reprise sciatique depuis le ${new Date(rp.from + 'T00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}, niveau ${st.level} (${REHAB_LEVELS[st.level].name}) : ${REHAB_LEVELS[st.level].short}. Ensuite, le plan normal reprendra progressivement depuis ton volume d'avant.`);
+  }
+  return { vdot, vdotSource, paces: P, racePace, goal, goalKey, raceDate, status, weeks, warnings, explain, baseline, cap, rehab };
 }

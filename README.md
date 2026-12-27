@@ -36,6 +36,11 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
   « Malade » allègent les jours suivants.
 - **Pause** (Réglages ou bouton ⋯) : 1 à 3 semaines ou sans date de fin, sans course ni renfo (routine dos douce
   optionnelle), puis reprise progressive (70 % puis 85 % du volume) ; les semaines de pause ne freinent pas la suite.
+- **Reprise sciatique** (Réglages) : le renfo dos / sciatique passe au premier plan et la course reprend selon la gêne
+  notée chaque jour (intensité + « ça descend dans la jambe ? »). Niveau 1 « Apaiser » : marche et routine « Dos apaisé »,
+  sans course. Niveau 2 « Renforcer et recourir » : footings très lents de 20 min, +5 min tous les 7 jours sans gêne
+  « Gênante » (jusqu'à 40 min), routine dos quotidienne et renfo de reprise 3 fois par semaine. Gêne forte ou sous le
+  genou → niveau 1 automatique ; l'appli propose de passer au niveau 2, puis de revenir au plan normal (70 % puis 85 %).
 - **Progression réelle** : le plan part de la date où tu as rempli le questionnaire. Chaque semaine, le volume
   progresse si tu as couru au moins 80 % du prévu, reste stable entre 50 et 80 %, baisse un peu en dessous.
 - **Synchro automatique** à l'ouverture de l'appli (si la dernière date de plus de 10 min), avec l'heure de la
