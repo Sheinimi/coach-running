@@ -558,6 +558,7 @@ function renderStats() {
   return `
     ${acts.demo ? '<div class="banner warn">Données de démonstration : connecte intervals.icu dans les réglages pour utiliser tes vraies courses.</div>' : ''}
     ${progressCard()}
+    ${painCard()}
     <section class="card">
       <h3>Volume hebdomadaire (km)</h3>
       <div class="bars" role="group" aria-label="Kilomètres par semaine sur 12 semaines">
@@ -644,6 +645,172 @@ function progressCard() {
       <span class="accent">${next ? `Reste : ${h(next.session.title.toLowerCase())} ${next.ymd === today ? 'aujourd\'hui' : DAY_NAMES[(next.date.getDay() + 6) % 7].toLowerCase()}` : 'Semaine de course bouclée ✔'}</span>
     </div>
   </section>`;
+}
+
+// ---------- Courbe de gêne ----------
+let painRange = 28; // jours affichés
+let painData = null; // jours de la courbe, pour l'infobulle
+const PAIN_TXT = { 0: 'Aucune', 2: 'Légère', 4: 'Gênante', 6: 'Forte', 8: 'Très forte' };
+const IRR_TXT = { 0: 'non', 1: 'fesse ou cuisse', 2: 'sous le genou' };
+const painWord = (v) => PAIN_TXT[Math.min(8, Math.round(v / 2 + 1e-9) * 2)]; // niveau le plus proche (à égalité : le plus haut)
+
+/** Séries suivies : sciatique et/ou genou, selon le profil. */
+const painSeries = () => [
+  profile.sciatique && { key: 'sciatique', name: 'Sciatique', cls: 's1' },
+  profile.itb && { key: 'itb', name: 'Genou', cls: 's2' },
+].filter(Boolean);
+
+function painDays(n) {
+  const today = ymd(new Date());
+  return Array.from({ length: n }, (_, i) => {
+    const d = addD(today, i - n + 1);
+    const c = checkins[d] || {};
+    const p = pauseOn(profile.pauses, d);
+    return { d, c, km: runsOn(d).reduce((t, r) => t + r.distance / 1000, 0), pause: p ? (p.kind === 'rehab' ? 'Reprise' : 'Pause') : null };
+  });
+}
+
+function painSummary(days, key) {
+  const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  const vals = (a) => a.map((x) => x.c[key]).filter((v) => v != null);
+  const last = vals(days.slice(-7)), prev = vals(days.slice(-14, -7));
+  const a1 = avg(last), a0 = avg(prev);
+  const zero = last.filter((v) => v === 0).length;
+  let trend = '';
+  if (last.length >= 2 && prev.length >= 2) trend = a1 - a0 <= -1 ? 'en baisse ↘ par rapport à la semaine d\'avant' : a1 - a0 >= 1 ? 'en hausse ↗ par rapport à la semaine d\'avant' : 'stable par rapport à la semaine d\'avant';
+  return { n: last.length, a1, zero, trend };
+}
+
+function painCard() {
+  const series = painSeries();
+  if (!series.length) return '';
+  const days = painDays(Math.max(painRange, 14));
+  const shown = days.slice(-painRange);
+  painData = shown;
+  const count = shown.filter((x) => series.some((s) => x.c[s.key] != null)).length;
+  const head = `<div class="row between"><h3>Ta gêne dans le temps</h3>
+    <div class="seg" role="group" aria-label="Période">${[[28, '4 sem.'], [84, '12 sem.']].map(([n, l]) => `<button class="${painRange === n ? 'on' : ''}" aria-pressed="${painRange === n}" data-prange="${n}">${l}</button>`).join('')}</div></div>`;
+  if (count < 2) return `<section class="card">${head}<p class="small muted">La courbe se remplit avec tes réponses à « Comment tu te sens aujourd'hui ? ». Note ta gêne chaque jour, même quand elle est à « Aucune » : c'est ce qui montre les progrès.</p></section>`;
+
+  const W = 340, L = 58, R = 64, T = 8, PH = 112, N = shown.length;
+  const PW = W - L - R;
+  const X = (i) => +(L + (N === 1 ? PW / 2 : (i * PW) / (N - 1))).toFixed(1);
+  const Y = (v) => +(T + ((8 - v) / 8) * PH).toFixed(1);
+  const yIrr = T + PH + 16, yRun = yIrr + 15, yAx = yRun + 17, H = yAx + 4;
+  const step = PW / Math.max(1, N - 1);
+  // Périodes de pause / reprise en fond
+  const bands = [];
+  shown.forEach((x, i) => {
+    if (!x.pause) return;
+    const last = bands[bands.length - 1];
+    if (last && last.kind === x.pause && last.to === i - 1) last.to = i; else bands.push({ kind: x.pause, from: i, to: i });
+  });
+  const bandSvg = bands.map((b) => {
+    const x0 = Math.max(L, X(b.from) - step / 2), x1 = Math.min(L + PW, X(b.to) + step / 2);
+    return `<rect class="pc-band ${b.kind === 'Reprise' ? 'rehab' : ''}" x="${x0}" y="${T}" width="${(x1 - x0).toFixed(1)}" height="${PH}" rx="3"/>${x1 - x0 > 44 ? `<text class="pc-bandlbl" x="${(x0 + 4).toFixed(1)}" y="${T + 11}">${b.kind}</text>` : ''}`;
+  }).join('');
+  const grid = [0, 2, 4, 6, 8].map((v) => `<line class="pc-grid" x1="${L}" x2="${L + PW}" y1="${Y(v)}" y2="${Y(v)}"/><text class="pc-ylbl" x="${L - 6}" y="${Y(v) + 3.5}">${PAIN_TXT[v]}</text>`).join('');
+  // Courbes : un trait entre deux jours consécutifs notés, un point par relevé.
+  const ends = [];
+  const lines = series.map((s, si) => {
+    let path = '', prev = null, lastI = null;
+    shown.forEach((x, i) => {
+      const v = x.c[s.key];
+      if (v == null) { prev = null; return; }
+      path += `${prev === i - 1 ? 'L' : 'M'}${X(i)},${Y(v)}`;
+      prev = i; lastI = i;
+    });
+    if (lastI != null) ends.push({ s, y: Y(shown[lastI].c[s.key]), x: X(lastI) });
+    const marks = shown.map((x, i) => {
+      const v = x.c[s.key];
+      if (v == null) return '';
+      return si === 0 ? `<circle class="pc-pt ${s.cls}" cx="${X(i)}" cy="${Y(v)}" r="4"/>` : `<rect class="pc-pt ${s.cls}" x="${X(i) - 3.5}" y="${Y(v) - 3.5}" width="7" height="7" rx="1.5"/>`;
+    }).join('');
+    return `<path class="pc-line ${s.cls}" d="${path}"/>${marks}`;
+  }).join('');
+  // Étiquettes au bout des courbes (écartées si elles se touchent)
+  if (ends.length === 2 && Math.abs(ends[0].y - ends[1].y) < 12) { const up = ends[0].y <= ends[1].y ? 0 : 1; ends[up].y -= 6; ends[1 - up].y += 6; }
+  const endLbl = ends.map((e) => `<text class="pc-end" x="${L + PW + 8}" y="${e.y + 3.5}">${e.s.name}</text>`).join('');
+  // Bandes du bas : gêne qui descend dans la jambe, jours de course
+  const irr = profile.sciatique ? shown.map((x, i) => x.c.irr ? `<path class="pc-irr ${x.c.irr === 2 ? 'knee' : ''}" d="M${X(i) - 4},${yIrr - 4}h8l-4,7z"/>` : '').join('') : '';
+  const runs = shown.map((x, i) => x.km ? `<rect class="pc-run" x="${X(i) - 1.5}" y="${yRun - 5}" width="3" height="9" rx="1.5"/>` : '').join('');
+  const fmtD = (d) => new Date(d + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  const ticks = [0, Math.round((N - 1) / 2), N - 1].map((i, k) => `<text class="pc-xlbl" x="${X(i)}" y="${yAx}" text-anchor="${['start', 'middle', 'end'][k]}">${i === N - 1 ? 'auj.' : fmtD(shown[i].d)}</text>`).join('');
+
+  const sm = series.map((s) => ({ s, ...painSummary(days, s.key) })).filter((x) => x.n);
+  const table = shown.filter((x) => series.some((s) => x.c[s.key] != null) || x.c.irr != null).reverse();
+  return `<section class="card painchart">${head}
+    ${sm.map((x) => `<p class="small"><b>${x.s.name}, 7 derniers jours :</b> ${x.n} relevé${x.n > 1 ? 's' : ''}, en moyenne « ${painWord(x.a1)} »${x.zero ? `, ${x.zero} jour${x.zero > 1 ? 's' : ''} sans gêne` : ''}${x.trend ? `, ${x.trend}` : ''}.</p>`).join('')}
+    <div class="pc-wrap">
+      <svg class="pc-svg" viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="Courbe de gêne sur ${painRange} jours. Détail dans le tableau des relevés.">
+        ${bandSvg}${grid}
+        <text class="pc-ylbl" x="${L - 6}" y="${yIrr + 1}">Jambe</text><text class="pc-ylbl" x="${L - 6}" y="${yRun + 3}">Course</text>
+        ${lines}${endLbl}${irr}${runs}${ticks}
+        <line class="pc-cross" x1="0" x2="0" y1="${T}" y2="${yRun + 5}" visibility="hidden"/>
+      </svg>
+      <div class="pc-tip" hidden></div>
+    </div>
+    <div class="pc-legend small">${series.map((s, i) => `<span><i class="pc-key ${s.cls} ${i ? 'sq' : ''}" aria-hidden="true"></i>${s.name}</span>`).join('')}${profile.sciatique ? '<span><i class="pc-key tri" aria-hidden="true"></i>Descend dans la jambe <small class="muted">(plein = sous le genou)</small></span>' : ''}<span><i class="pc-key run" aria-hidden="true"></i>Course</span></div>
+    <details class="pc-table" data-k="painTable"><summary>Voir les relevés (${table.length})</summary>
+      <table><tr><th>Jour</th>${series.map((s) => `<th>${s.name}</th>`).join('')}${profile.sciatique ? '<th>Jambe</th>' : ''}<th>Course</th></tr>
+      ${table.map((x) => `<tr><td>${fmtD(x.d)}</td>${series.map((s) => `<td>${x.c[s.key] != null ? PAIN_TXT[x.c[s.key]] ?? x.c[s.key] : '–'}</td>`).join('')}${profile.sciatique ? `<td>${x.c.irr != null ? IRR_TXT[x.c.irr] : '–'}</td>` : ''}<td>${x.km ? `${x.km.toFixed(1)} km` : ''}</td></tr>`).join('')}
+      </table></details>
+    <button class="ghost small" data-painshare="1">📤 Envoyer le résumé (kiné, ostéo…)</button>
+  </section>`;
+}
+
+/** Infobulle de la courbe : suit le doigt ou la souris, ou les flèches du clavier. */
+function painHover(svg, i) {
+  const card = svg.closest('.painchart');
+  const tip = card.querySelector('.pc-tip');
+  const cross = svg.querySelector('.pc-cross');
+  if (i == null || !painData?.[i]) { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); return; }
+  const vb = svg.viewBox.baseVal, N = painData.length;
+  const L = 58, PW = vb.width - 58 - 64;
+  const x = N === 1 ? L + PW / 2 : L + (i * PW) / (N - 1);
+  cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
+  const day = painData[i];
+  tip.replaceChildren();
+  const add = (tag, txt, cls) => { const e = document.createElement(tag); e.textContent = txt; if (cls) e.className = cls; tip.appendChild(e); return e; };
+  add('div', new Date(day.d + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }), 'pc-tipdate');
+  for (const s of painSeries()) {
+    const row = add('div', '');
+    const k = document.createElement('i'); k.className = `pc-tkey ${s.cls}`; row.appendChild(k);
+    const b = document.createElement('b'); b.textContent = day.c[s.key] != null ? PAIN_TXT[day.c[s.key]] ?? String(day.c[s.key]) : 'non noté'; row.appendChild(b);
+    row.appendChild(document.createTextNode(' ' + s.name.toLowerCase()));
+  }
+  if (profile.sciatique && day.c.irr) add('div', `Descend : ${IRR_TXT[day.c.irr]}`);
+  if (day.km) add('div', `Course : ${day.km.toFixed(1)} km`);
+  if (day.pause) add('div', day.pause, 'muted');
+  tip.hidden = false;
+  const r = svg.getBoundingClientRect();
+  const px = (x / vb.width) * r.width;
+  tip.style.left = `${Math.max(0, Math.min(r.width - tip.offsetWidth, px - tip.offsetWidth / 2))}px`;
+  svg.dataset.i = i;
+}
+
+function painShareText() {
+  const series = painSeries();
+  const days = painDays(28);
+  const lines = [`Suivi de gêne, 4 dernières semaines (${new Date(days[0].d + 'T12:00').toLocaleDateString('fr-FR')} → aujourd'hui)`];
+  for (const s of series) {
+    const sm = painSummary(days, s.key);
+    if (sm.n) lines.push(`${s.name} : ${sm.n} relevés sur 7 jours, moyenne « ${painWord(sm.a1)} »${sm.trend ? `, ${sm.trend}` : ''}.`);
+  }
+  lines.push('', 'Détail (jour : ' + series.map((s) => s.name.toLowerCase()).join(' / ') + (profile.sciatique ? ' / descend dans la jambe' : '') + ' / course) :');
+  for (const x of days) {
+    if (!series.some((s) => x.c[s.key] != null) && !x.km) continue;
+    lines.push(`${new Date(x.d + 'T12:00').toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} : ${series.map((s) => (x.c[s.key] != null ? PAIN_TXT[x.c[s.key]] : '–')).join(' / ')}${profile.sciatique ? ` / ${x.c.irr != null ? IRR_TXT[x.c.irr] : '–'}` : ''} / ${x.km ? x.km.toFixed(1) + ' km' : '–'}${x.pause ? ` (${x.pause.toLowerCase()})` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+async function sharePain() {
+  const text = painShareText();
+  try {
+    if (navigator.share) await navigator.share({ title: 'Mon suivi de gêne', text });
+    else { await navigator.clipboard.writeText(text); toast('Résumé copié : colle-le dans un message.'); }
+  } catch (err) { if (err?.name !== 'AbortError') toast('Partage impossible : ' + err.message, true); }
 }
 
 function vdotCard() {
@@ -1009,12 +1176,33 @@ function refreshRoutine(box, day, rid) {
 }
 
 // ---------- Événements ----------
+const painIndex = (svg, clientX) => {
+  const r = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal, N = painData?.length || 0;
+  const x = ((clientX - r.left) / r.width) * vb.width;
+  const L = 58, PW = vb.width - 58 - 64;
+  return N ? Math.max(0, Math.min(N - 1, Math.round(((x - L) / PW) * (N - 1)))) : null;
+};
+document.addEventListener('pointermove', (e) => { const svg = e.target.closest?.('.pc-svg'); if (svg) painHover(svg, painIndex(svg, e.clientX)); });
+document.addEventListener('pointerdown', (e) => { const svg = e.target.closest?.('.pc-svg'); if (svg) painHover(svg, painIndex(svg, e.clientX)); });
+document.addEventListener('pointerout', (e) => { const svg = e.target.closest?.('.pc-svg'); if (svg && !svg.contains(e.relatedTarget) && e.pointerType === 'mouse') painHover(svg, null); });
+document.addEventListener('keydown', (e) => {
+  const svg = e.target.closest?.('.pc-svg');
+  if (!svg || !['ArrowLeft', 'ArrowRight', 'Escape'].includes(e.key)) return;
+  e.preventDefault();
+  if (e.key === 'Escape') return painHover(svg, null);
+  const cur = svg.dataset.i != null ? Number(svg.dataset.i) : painData.length;
+  painHover(svg, Math.max(0, Math.min(painData.length - 1, cur + (e.key === 'ArrowLeft' ? -1 : 1))));
+});
+document.addEventListener('focusout', (e) => { if (e.target.classList?.contains('pc-svg')) painHover(e.target, null); });
+
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('button');
   if (!t) return;
   if (t.dataset.sheet) return sheetAction(t.dataset.sheet);
   if (t.dataset.pause) return pauseAction(t.dataset.pause);
   if (t.dataset.rehab) return rehabAction(t.dataset.rehab);
+  if (t.dataset.prange) { painRange = Number(t.dataset.prange); render(); return; }
+  if (t.dataset.painshare) return sharePain();
   if (t.dataset.backup === 'export') return exportData();
   if (t.dataset.backup === 'later') { profile.backupSnooze = addD(ymd(new Date()), 7); save('profile', profile); render(); return; }
   if (t.dataset.wk) { const i = t.dataset.wk === 'close' ? null : Number(t.dataset.wk); statWeek = statWeek === i ? null : i; render(); return; }
