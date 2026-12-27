@@ -329,7 +329,7 @@ export function pauseWeek(pauses, start) {
 // Niveau 2 « Renforcer et recourir » : footings courts et lents qui s'allongent de semaine en semaine si la gêne le permet.
 export const REHAB_LEVELS = {
   1: { name: 'Apaiser', short: 'pas de course, marche et dos doux chaque jour' },
-  2: { name: 'Renforcer et recourir', short: 'footings courts qui s\'allongent, renfo 3 fois par semaine' },
+  2: { name: 'Renforcer et recourir', short: 'footings courts qui s\'allongent quand ils sont bien tolérés, renfo 3 fois par semaine' },
 };
 export const REHAB_MINUTES = [20, 25, 30, 35, 40];
 const isRed = (c) => !!c && ((c.sciatique || 0) >= 6 || c.irr === 2); // gêne forte ou qui descend sous le genou
@@ -345,27 +345,39 @@ function rehabNominal(p, d) {
 }
 
 /** État de la reprise sciatique un jour donné, d'après les relevés de gêne. Les jours futurs suivent l'état d'aujourd'hui. */
-export function rehabState(p, d, checkins = {}, todayYmd) {
+export const REHAB_RUNS_PER_STEP = 2;
+const MIN_RUN = 15; // minutes courues pour qu'un footing compte
+/** Footing bien toléré : au moins 15 min courues, pas de gêne « Gênante » ce jour-là, et le lendemain une gêne notée « Aucune » ou « Légère », sans descente sous le genou. */
+function runValidated(x, checkins, ranMin) {
+  const c = checkins[dayAdd(x, 1)];
+  return (ranMin[x] || 0) >= MIN_RUN && !isOrange(checkins[x]) && !!c && c.sciatique != null && c.sciatique <= 2 && c.irr !== 2;
+}
+
+/** État de la reprise sciatique un jour donné, d'après les footings faits et les relevés de gêne.
+ *  Les jours futurs sont une projection : un palier de plus par semaine si tout se passe bien. */
+export function rehabState(p, d, checkins = {}, todayYmd, ranMin = {}) {
   const ref = d < todayYmd ? d : todayYmd;
   const win = (end, n, f) => Array.from({ length: n }, (_, i) => dayAdd(end, -i)).some((x) => f(checkins[x]));
   const nom = rehabNominal(p, d);
   const red = win(ref, 3, isRed);
   const orange = !red && win(ref, 3, isOrange);
   const level = red ? 1 : nom.level;
-  let k = 0;
+  let k = 0, good = 0, needCheckin = null;
   if (level === 2) {
-    // Palier de course : +5 min tous les 7 jours sans gêne « Gênante », remis à zéro après une poussée.
+    // Point de départ : passage au niveau 2, ou lendemain de la dernière poussée.
     let anchor = nom.from;
     for (let x = ref; x >= nom.from; x = dayAdd(x, -1)) if (isRed(checkins[x])) { anchor = dayAdd(x, 1); break; }
-    const periods = Math.floor((new Date(d + 'T00:00') - new Date(anchor + 'T00:00')) / dayMs);
-    for (let j = 0; j < Math.floor(periods / 7); j++) {
-      let held = false;
-      for (let i = 0; i < 7; i++) { const x = dayAdd(anchor, 7 * j + i); if (x <= todayYmd && isOrange(checkins[x])) held = true; }
-      if (!held) k++;
+    // Palier suivant (+5 min) tous les 2 footings bien tolérés : pas de footing ou pas de relevé, pas de progression.
+    for (let x = anchor; x < ref; x = dayAdd(x, 1)) {
+      if (runValidated(x, checkins, ranMin)) good++;
+      else if ((ranMin[x] || 0) >= MIN_RUN && dayAdd(x, 1) === ref && checkins[ref]?.sciatique == null) needCheckin = x;
     }
+    k = Math.floor(good / REHAB_RUNS_PER_STEP);
+    if (d > todayYmd) k += Math.round((startOfWeek(new Date(d + 'T00:00')) - startOfWeek(new Date(todayYmd + 'T00:00'))) / (7 * dayMs));
     if (orange) k = Math.max(0, k - 1);
+    k = Math.min(k, REHAB_MINUTES.length - 1);
   }
-  return { level, nominal: nom.level, levelFrom: nom.from, red, orange, k, minutes: REHAB_MINUTES[Math.min(k, REHAB_MINUTES.length - 1)] };
+  return { level, nominal: nom.level, levelFrom: nom.from, red, orange, k, good, pending: good % REHAB_RUNS_PER_STEP, needCheckin, minutes: REHAB_MINUTES[k] };
 }
 
 /** Conseils du jour pendant la reprise sciatique. */
@@ -375,7 +387,7 @@ function rehabAdvice(p, st, checkins, todayYmd) {
   const irr2 = [0, 1, 2].some((i) => checkins[dayAdd(todayYmd, -i)]?.irr === 2);
   const strong = [0, 1, 2].some((i) => (checkins[dayAdd(todayYmd, -i)]?.sciatique || 0) >= 6);
   const up = st.nominal === 1 && !st.red && l5.length >= 3 && l5.every((c) => c.sciatique <= 2 && c.irr !== 2);
-  const normal = st.nominal === 2 && st.level === 2 && !st.orange && st.k >= 3 && l7.length >= 4 && l7.every((c) => c.sciatique <= 2 && (c.irr || 0) === 0);
+  const normal = st.nominal === 2 && st.level === 2 && !st.orange && st.k >= 3 && l7.length >= 3 && l7.every((c) => c.sciatique <= 2 && (c.irr || 0) === 0);
   return { suggestUp: up, suggestNormal: normal, consult: irr2 || strong, irr2, strong };
 }
 
@@ -397,10 +409,10 @@ function spacedDays(days, n) {
 }
 
 /** Remplace le contenu d'une semaine par la reprise sciatique, jour par jour. */
-function applyRehab(out, profile, checkins, todayYmd, P) {
+function applyRehab(out, profile, checkins, todayYmd, P, ranMin) {
   const runDays = [...(profile.days?.length ? profile.days : [1, 3, 6])].map(Number).sort((a, b) => a - b);
   // Jours de course de la semaine : 2 au premier palier, puis 3.
-  const st0 = out.map((x) => { const p = pauseOn(profile.pauses, x.ymd); return p?.kind === 'rehab' ? rehabState(p, x.ymd, checkins, todayYmd) : null; });
+  const st0 = out.map((x) => { const p = pauseOn(profile.pauses, x.ymd); return p?.kind === 'rehab' ? rehabState(p, x.ymd, checkins, todayYmd, ranMin) : null; });
   const firstLvl2 = st0.find((s) => s && s.level === 2);
   const nRuns = firstLvl2 ? (firstLvl2.k === 0 ? 2 : 3) : 0;
   const runSet = new Set(spacedDays(runDays, nRuns));
@@ -420,7 +432,7 @@ function applyRehab(out, profile, checkins, todayYmd, P) {
       if (run) {
         const km = Math.round(((st.minutes * 60) / P.Eslow) * 2) / 2;
         x.session = { type: 'easy', recovery: true, rehab: true, minutes: st.minutes, title: `Footing de reprise ${st.minutes} min`, km, pace: P.Eslow,
-          desc: `${st.minutes} min de footing très lent (${fmtPace(P.Eslow)}/km ou plus lent), sur du plat et un sol souple si possible, au temps et pas à la distance. Règle de la gêne : elle peut rester « Légère » pendant la course ; si elle devient « Gênante » ou descend dans la jambe, passe à la marche et rentre. Le lendemain matin, elle ne doit pas être pire qu'avant : sinon, le palier suivant attendra.${otherTxt}` };
+          desc: `${st.minutes} min de footing très lent (${fmtPace(P.Eslow)}/km ou plus lent), sur du plat et un sol souple si possible, au temps et pas à la distance. Règle de la gêne : elle peut rester « Légère » pendant la course ; si elle devient « Gênante » ou descend dans la jambe, passe à la marche et rentre. Demain, note ta gêne : 2 footings bien tolérés (« Aucune » ou « Légère » le lendemain) font passer au palier suivant, +5 min.${otherTxt}` };
         x.routines = ['sciatique', 'post_run'];
       } else {
         x.session = { type: 'rest', rehab: true, title: 'Repos actif', km: 0,
@@ -452,6 +464,8 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
   const wk0 = startOfWeek(today);
   const todayYmd = ymd(today);
   checkins = checkins || {};
+  const ranMin = {}; // minutes courues par jour
+  for (const r of metrics.runs || []) { const k = ymd(r.date); ranMin[k] = (ranMin[k] || 0) + (r.moving_time || 0) / 60; }
 
   let raceDate = null, nWeeks = 4;
   if (goal.dist && profile.raceDate) {
@@ -699,7 +713,7 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
       x.routines = p.keepBack && profile.sciatique ? ['sciatique'] : [];
       x.others = x.others || [];
     }
-    applyRehab(out, profile, checkins, todayYmd, P);
+    applyRehab(out, profile, checkins, todayYmd, P, ranMin);
     const rehabDays = out.filter((x) => x.rehab);
     if (pz.resume != null) explain.push(`Semaine du ${start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} : reprise après ta pause, volume à ${Math.round(pz.factor * 100)} %${pz.resume === 0 ? ', uniquement de l\'endurance' : ', une séance de qualité au maximum'}.`);
 
@@ -719,7 +733,7 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
   let rehab = null;
   const rp = pauseOn(profile.pauses, todayYmd);
   if (rp?.kind === 'rehab') {
-    const st = rehabState(rp, todayYmd, checkins, todayYmd);
+    const st = rehabState(rp, todayYmd, checkins, todayYmd, ranMin);
     rehab = { entry: rp, ...st, ...rehabAdvice(rp, st, checkins, todayYmd) };
     explain.unshift(`Reprise sciatique depuis le ${new Date(rp.from + 'T00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}, niveau ${st.level} (${REHAB_LEVELS[st.level].name}) : ${REHAB_LEVELS[st.level].short}. Ensuite, le plan normal reprendra progressivement depuis ton volume d'avant.`);
   }

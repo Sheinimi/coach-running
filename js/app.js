@@ -1,5 +1,5 @@
 import * as src from './intervals.js';
-import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODES, PROGRESSION, startOfWeek, pauseOn, REHAB_LEVELS, REHAB_MINUTES } from './plan.js';
+import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODES, PROGRESSION, startOfWeek, pauseOn, REHAB_LEVELS, REHAB_MINUTES, REHAB_RUNS_PER_STEP } from './plan.js';
 import { openGuide } from './guide.js';
 import { STEPS, renderWizard, otherRow } from './wizard.js';
 import { sessionFeedback, FEELINGS } from './feedback.js';
@@ -21,6 +21,8 @@ const DEFAULT_PROFILE = {
 let profile = { ...DEFAULT_PROFILE, ...load('profile', {}) };
 // Date de départ du plan : la progression se compte à partir d'elle (posée au 1er lancement de cette version).
 if (!profile.planStart) { profile.planStart = ymd(startOfWeek(new Date())); save('profile', profile); }
+// Demande au navigateur de ne pas effacer les données de l'appli quand l'espace manque.
+if (navigator.storage?.persist) navigator.storage.persisted().then((p) => p || navigator.storage.persist()).catch(() => {});
 let checkins = load('checkins', {});
 let done = load('done', {});
 let feelings = load('feelings', {});
@@ -337,7 +339,7 @@ function checkinCard(date) {
     ${profile.sciatique ? scale('irr', 'Ça descend dans la jambe ?', IRR) : ''}
     ${scale('fatigue', 'Fatigue', FATIGUE)}
     <p class="small muted">${plan.rehab
-      ? 'La reprise sciatique avance avec ces réponses : « Aucune » ou « Légère » plusieurs jours → palier suivant ; « Gênante » → on garde le même palier ; « Forte » ou une gêne qui descend sous le genou → retour au niveau 1 pour quelques jours.'
+      ? 'La reprise sciatique avance avec ces réponses : « Aucune » ou « Légère » le lendemain d\'un footing → il compte pour le palier suivant ; « Gênante » → un palier en dessous ; « Forte » ou une gêne qui descend sous le genou → retour au niveau 1 pour quelques jours.'
       : 'Le plan s\'adapte : douleur « Gênante » → moins d\'intensité ; « Forte » ou gêne sous le genou → mode protection ; « Très fatigué » → semaine allégée.'}</p>
   </section>`;
 }
@@ -390,7 +392,11 @@ function rehabBanner(today, compact = false) {
   if (auto) lines.push('Gêne forte ou qui descend sous le genou ces 3 derniers jours : retour automatique au niveau 1, sans course. Le niveau 2 reprendra à 20 min quand ce sera passé 3 jours de suite.');
   else if (r.orange) lines.push('Gêne « Gênante » ces derniers jours : on reste un cran en dessous, le temps que ça se calme.');
   if (r.level === 1) lines.push('Pas de course. Chaque jour : 20-30 min de marche et la routine « Dos apaisé ». Note ta gêne chaque jour : dès qu\'elle reste « Légère » ou « Aucune » quelques jours, tu pourras passer au niveau 2.');
-  else lines.push(`Footings de ${r.minutes} min très lents en ce moment, +5 min par semaine si la gêne reste « Légère » (jusqu'à ${REHAB_MINUTES[REHAB_MINUTES.length - 1]} min). Routine dos chaque jour, renfo de reprise 3 fois par semaine.`);
+  else {
+    const max = r.k >= REHAB_MINUTES.length - 1;
+    lines.push(`Footings de ${r.minutes} min très lents en ce moment. ${max ? 'C\'est le palier le plus long de la reprise.' : `Palier suivant (${REHAB_MINUTES[r.k + 1]} min) après ${REHAB_RUNS_PER_STEP} footings bien tolérés : ${r.pending}/${REHAB_RUNS_PER_STEP} pour l'instant.`} Bien toléré = au moins 15 min courues, puis ta gêne notée « Aucune » ou « Légère » le lendemain. Sans relevé, le footing ne compte pas.`);
+    lines.push('Routine dos chaque jour, renfo de reprise 3 fois par semaine.');
+  }
   const btns = [];
   const last = r.entry.to === today;
   if (last) lines.unshift('Dernier jour de reprise aujourd\'hui : le plan normal reprend demain, en douceur.');
@@ -398,6 +404,7 @@ function rehabBanner(today, compact = false) {
   if (r.suggestNormal && !last) btns.push('<button class="small" data-rehab="end">Reprendre le plan normal demain</button>');
   return `<div class="banner ${r.consult ? 'warn' : 'info'} rehab-banner">
     <b>🩹 Reprise sciatique · ${LVL_TXT[r.level]}</b>
+    ${r.needCheckin ? '<p class="small"><b>👉 Tu as couru hier : note ta gêne ci-dessous pour que ce footing compte.</b></p>' : ''}
     ${compact ? '' : lines.map((x) => `<p class="small">${h(x)}</p>`).join('')}
     ${!compact && r.suggestUp ? '<p class="small"><b>✔ Ta gêne reste légère depuis plusieurs jours : tu peux passer au niveau 2 (footings courts).</b></p>' : ''}
     ${!compact && r.suggestNormal ? '<p class="small"><b>✔ Footings de 35 min et plus, sans gêne depuis une semaine : tu peux reprendre le plan normal (70 % de ton volume d\'avant, puis 85 %).</b></p>' : ''}
@@ -429,7 +436,7 @@ function rehabCard() {
     <p class="small">Met le renfo dos / sciatique au premier plan et reprend la course au rythme de ta gêne, que tu notes chaque jour dans « Aujourd'hui ».</p>
     <div class="choices">
       <label class="choice"><input type="radio" name="rehabLvl" value="1" ${pz ? 'checked' : ''}><span><b>Niveau 1 · Apaiser</b><br><small>La gêne est encore là (assis, au réveil, en marchant). Pas de course : marche 20-30 min et routine « Dos apaisé » (10 min) chaque jour.</small></span></label>
-      <label class="choice"><input type="radio" name="rehabLvl" value="2" ${pz ? '' : 'checked'}><span><b>Niveau 2 · Renforcer et recourir</b><br><small>Gêne légère ou absente au quotidien. Footings très lents de 20 min, +5 min par semaine jusqu'à 40 min, routine dos chaque jour et renfo de reprise 3 fois par semaine.</small></span></label>
+      <label class="choice"><input type="radio" name="rehabLvl" value="2" ${pz ? '' : 'checked'}><span><b>Niveau 2 · Renforcer et recourir</b><br><small>Gêne légère ou absente au quotidien. Footings très lents de 20 min, +5 min tous les 2 footings bien tolérés jusqu'à 40 min, routine dos chaque jour et renfo de reprise 3 fois par semaine.</small></span></label>
     </div>
     ${pz ? '<p class="small muted">Ta pause en cours s\'arrête et la reprise sciatique prend le relais dès aujourd\'hui.</p>' : ''}
     <p class="small muted">Le niveau s'ajuste tout seul : gêne forte ou qui descend sous le genou → niveau 1 automatique ; gêne « Gênante » → le palier de course attend.</p>
@@ -467,6 +474,7 @@ function renderToday() {
     ${!profile.onboarded ? '<div class="banner info"><b>Personnalise ton plan</b><p class="small">Réponds à quelques questions (volume habituel, vrais records, autres sports…) pour un plan à ta mesure.</p><button id="openWizard">Répondre au questionnaire</button></div>' : ''}
     ${pauseBanner(today)}
     ${plan.rehab ? rehabBanner(today) : statusBanner()}
+    ${backupBanner()}
     ${weekStrip(sel, today)}
     ${fb}
     ${isToday && plan.rehab ? checkinCard(today) : ''}
@@ -709,6 +717,7 @@ function renderSettings() {
     </section>
     ${rehabCard()}
     ${pauseCard()}
+    ${backupCard()}
     <section class="card">
       <h3>Réglage avancé</h3>
       <label>VDOT manuel (prioritaire sur tes records et tes entraînements) <input id="vdotOverride" type="number" step="0.5" min="25" max="85" value="${h(profile.vdotOverride)}"></label>
@@ -721,6 +730,79 @@ function renderSettings() {
       <button id="ics">📅 Exporter le plan vers mon agenda (.ics)</button>
       <p class="small muted">Le plus fiable : importe le fichier .ics dans Google Agenda ou Apple Calendrier, chaque jour aura un rappel à l'heure choisie. Ré-exporte après un changement de plan (les anciens événements sont remplacés).</p>
     </section>`;
+}
+
+// ---------- Sauvegarde ----------
+// Tout ce qui fait ton historique. La clé intervals.icu n'y est jamais : le fichier peut se perdre ou se partager.
+const BACKUP_KEYS = ['profile', 'checkins', 'done', 'feelings', 'exLevels', 'planSnap', 'moves', 'skips', 'vdotHist', 'uiOpen', 'activities', 'activity_details'];
+const daysSince = (d) => Math.round((new Date(ymd(new Date()) + 'T12:00') - new Date(d + 'T12:00')) / 864e5);
+
+async function exportData() {
+  const data = {};
+  for (const k of BACKUP_KEYS) { const v = localStorage.getItem(k); if (v != null) { try { data[k] = JSON.parse(v); } catch { /* valeur illisible : ignorée */ } } }
+  const today = ymd(new Date());
+  const json = JSON.stringify({ app: 'coach-running', version: 1, exportedAt: new Date().toISOString(), data });
+  const name = `coach-running-sauvegarde-${today}.json`;
+  const file = typeof File === 'function' ? new File([json], name, { type: 'application/json' }) : null;
+  try {
+    // Sur téléphone : feuille de partage (Fichiers, Drive, mail…). Sinon : téléchargement.
+    if (file && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: 'Sauvegarde Coach Running' });
+    else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return toast('Sauvegarde annulée.');
+    return toast('Impossible de créer la sauvegarde : ' + err.message, true);
+  }
+  profile.lastBackup = today;
+  delete profile.backupSnooze;
+  save('profile', profile);
+  toast('Sauvegarde créée. Range le fichier en lieu sûr (Drive, mail, ordinateur).');
+  render();
+}
+
+async function importData(file) {
+  if (!file) return;
+  if (file.size > 20e6) return toast('Fichier trop gros pour être une sauvegarde de l\'appli.', true);
+  let obj;
+  try { obj = JSON.parse(await file.text()); } catch { return toast('Ce fichier n\'est pas une sauvegarde lisible.', true); }
+  const data = obj?.data;
+  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  if (obj?.app !== 'coach-running' || !isObj(data) || !isObj(data.profile)) return toast('Ce fichier n\'est pas une sauvegarde Coach Running.', true);
+  const keys = BACKUP_KEYS.filter((k) => k in data && isObj(data[k]));
+  const when = obj.exportedAt ? new Date(obj.exportedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : 'date inconnue';
+  if (!confirm(`Remplacer les données de cet appareil par la sauvegarde du ${when} ?\n\nTon plan, tes relevés et tes exercices cochés actuels seront remplacés.`)) return;
+  for (const k of BACKUP_KEYS) localStorage.removeItem(k);
+  for (const k of keys) localStorage.setItem(k, JSON.stringify(data[k]));
+  location.hash = 'today';
+  location.reload();
+}
+
+function backupCard() {
+  const last = profile.lastBackup;
+  return `<section class="card" id="backupCard"><h3>💾 Sauvegarde</h3>
+    <p class="small">Tes données (plan, relevés de gêne, exercices cochés, pauses, historique) sont seulement sur cet appareil. Changer de téléphone ou vider le navigateur les efface : garde une sauvegarde.</p>
+    <p class="small"><b>Dernière sauvegarde :</b> ${last ? `${fmtDay(last, false)} (${daysSince(last) === 0 ? 'aujourd\'hui' : `il y a ${daysSince(last)} jour${daysSince(last) > 1 ? 's' : ''}`})` : 'jamais'}</p>
+    <div class="row"><button id="exportData">💾 Sauvegarder mes données</button>
+      <label class="btn ghost filebtn">📂 Restaurer une sauvegarde<input type="file" id="importFile" accept="application/json,.json"></label></div>
+    <p class="small muted">🔒 La clé intervals.icu n'est pas dans le fichier : sur un nouvel appareil, restaure la sauvegarde puis recolle ta clé.</p>
+  </section>`;
+}
+
+/** Rappel discret quand il y a de l'historique à perdre et pas de sauvegarde récente. */
+function backupBanner() {
+  const today = ymd(new Date());
+  if (profile.backupSnooze && profile.backupSnooze > today) return '';
+  if (profile.lastBackup && daysSince(profile.lastBackup) < 30) return '';
+  const history = Object.keys(checkins).length + Object.keys(done).length;
+  if (history < 7 && !(profile.planStart && daysSince(profile.planStart) >= 14)) return '';
+  return `<div class="banner info small backup-banner"><b>💾 ${profile.lastBackup ? `Dernière sauvegarde il y a ${daysSince(profile.lastBackup)} jours` : 'Tes données ne sont pas encore sauvegardées'}</b>
+    <p class="small">Elles ne sont que sur ce téléphone. 10 secondes pour les mettre à l'abri.</p>
+    <div class="row"><button class="small" data-backup="export">Sauvegarder</button><button class="ghost small" data-backup="later">Plus tard</button></div></div>`;
 }
 
 function renderSheet() {
@@ -933,6 +1015,8 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.sheet) return sheetAction(t.dataset.sheet);
   if (t.dataset.pause) return pauseAction(t.dataset.pause);
   if (t.dataset.rehab) return rehabAction(t.dataset.rehab);
+  if (t.dataset.backup === 'export') return exportData();
+  if (t.dataset.backup === 'later') { profile.backupSnooze = addD(ymd(new Date()), 7); save('profile', profile); render(); return; }
   if (t.dataset.wk) { const i = t.dataset.wk === 'close' ? null : Number(t.dataset.wk); statWeek = statWeek === i ? null : i; render(); return; }
   if (t.dataset.tab || t.dataset.go) { tab = t.dataset.tab || t.dataset.go; location.hash = tab; if (tab === 'today') selDay = null; render(); window.scrollTo(0, 0); return; }
   if (t.dataset.sel) { selDay = t.dataset.sel === ymd(new Date()) ? null : t.dataset.sel; render(); return; }
@@ -1034,11 +1118,13 @@ document.addEventListener('click', async (e) => {
     case 'sync': case 'syncBtn': await doSync(true); break;
     case 'disconnect': if (confirm('Déconnecter et effacer la clé de cet appareil ?')) { src.disconnect(); render(); } break;
     case 'ics': downloadIcs(planToIcs(plan, profile.reminderTime, hrMax(), profile)); break;
+    case 'exportData': await exportData(); break;
   }
 });
 
 document.addEventListener('change', async (e) => {
   const t = e.target;
+  if (t.id === 'importFile') { await importData(t.files?.[0]); t.value = ''; return; }
   if (t.dataset.ex) {
     const st = (done[t.dataset.day] ||= {})[t.dataset.routine] ||= {};
     st[t.dataset.ex] = t.checked;
