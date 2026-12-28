@@ -15,6 +15,7 @@ export function parseDose(dose) {
   if ((m = d.match(/^(\d+)\s*séries? de (\d+)\s*×\s*(\d+)\s*s/))) return { sets: +m[1], holds: +m[2], hold: +m[3], sides };
   if ((m = d.match(/^(\d+)\s*×\s*(\d+)\s*maintiens? de (\d+)\s*s/))) return { sets: +m[1], holds: +m[2], hold: +m[3], sides };
   if ((m = d.match(/^(\d+)\s*×\s*(\d+)(?:\s*-\s*\d+)?\s*s\b/))) return { sets: +m[1], hold: +m[2], sides };
+  if ((m = d.match(/^(\d+)\s*×\s*(\d+)\s*-\s*(\d+)(?!\s*s\b)/))) return { sets: +m[1], reps: `${m[2]}-${m[3]}`, sides };
   if ((m = d.match(/^(\d+)\s*×\s*(\d+)/))) return { sets: +m[1], reps: +m[2], sides };
   if ((m = d.match(/^(\d+)\s*min\b/))) return { sets: 1, hold: +m[1] * 60, sides };
   if ((m = d.match(/^(\d+)\s*s\b/))) return { sets: 1, hold: +m[1], sides };
@@ -23,7 +24,7 @@ export function parseDose(dose) {
 }
 
 /** Découpe un exercice en étapes : séries chronométrées, séries à compter, récupérations. */
-export function buildPhases(dose) {
+export function buildPhases(dose, restSet = REST_SET) {
   const p = parseDose(dose);
   const out = [];
   const sideTxt = (s) => (p.sides === 2 ? (s === 0 ? ' · 1er côté' : ' · 2e côté') : '');
@@ -41,7 +42,7 @@ export function buildPhases(dose) {
         out.push({ kind: 'reps', reps: p.reps, label });
       }
       const last = set === p.sets - 1 && side === p.sides - 1;
-      if (!last) out.push(side < p.sides - 1 ? { kind: 'rest', secs: REST_SIDE, label: 'Change de côté' } : { kind: 'rest', secs: REST_SET, label: 'Récupération' });
+      if (!last) out.push(side < p.sides - 1 ? { kind: 'rest', secs: REST_SIDE, label: 'Change de côté' } : { kind: 'rest', secs: restSet, label: 'Récupération' });
     }
   }
   return out;
@@ -121,7 +122,7 @@ function close() {
 function enterExercise() {
   G.info = false;
   const it = G.items[G.i];
-  G.phases = buildPhases(it.dose);
+  G.phases = buildPhases(it.dose, it.rest || REST_SET);
   G.p = 0;
   G.running = false;
   G.prep = false;

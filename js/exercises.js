@@ -2,6 +2,8 @@
 // Ces routines sont des bases classiques de prévention ; elles ne remplacent pas l'avis
 // d'un kiné ou d'un médecin, surtout en cas de douleur qui irradie, d'engourdissement ou de faiblesse.
 
+import { UPPER_EX, LADDERS, ladderStep } from './upper.js';
+
 export const EXERCISES = {
   // --- Hanches / syndrome de l'essuie-glace (bandelette ilio-tibiale) ---
   clamshell: {
@@ -249,6 +251,22 @@ export const ROUTINES = {
     when: 'Un jour sans course de préférence, ou plusieurs heures après ton footing. Effort modéré : la gêne ne doit pas dépasser « Légère » pendant ni le lendemain.',
     ex: ['pont_iso', 'ischio_iso', 'clamshell', 'dead_bug', 'mollets_excentriques'],
   },
+  haut_a: {
+    name: 'Haut du corps A',
+    duration: '25 min',
+    icon: '🏋️',
+    when: 'Quand tu veux dans la journée, même un jour de footing. 60 s de récupération entre les séries.',
+    ex: ['push', 'pull', 'shoulders', 'posture'],
+    ladders: true,
+  },
+  haut_b: {
+    name: 'Haut du corps B',
+    duration: '25 min',
+    icon: '🏋️',
+    when: 'Quand tu veux dans la journée, même un jour de footing. 60 s de récupération entre les séries.',
+    ex: ['push', 'pull', 'biceps', 'triceps'],
+    ladders: true,
+  },
   core: {
     name: 'Renfo coureur',
     duration: '25 min',
@@ -258,9 +276,14 @@ export const ROUTINES = {
   },
 };
 
-/** Exercices d'une routine, sans ceux déconseillés pour les fragilités du profil. */
+Object.assign(EXERCISES, UPPER_EX);
+
+/** Exercices d'une routine, sans ceux déconseillés pour les fragilités du profil.
+ *  Pour le haut du corps, chaque mouvement donne l'exercice de l'étape où tu en es. */
 export function routineEx(rid, profile = {}) {
-  return ROUTINES[rid].ex.filter((e) => !(EXERCISES[e].avoid || []).some((k) => profile[k]));
+  const r = ROUTINES[rid];
+  if (r.ladders) return r.ex.map((k) => LADDERS[k].steps[ladderStep(profile, k)].id);
+  return r.ex.filter((e) => !(EXERCISES[e].avoid || []).some((k) => profile[k]));
 }
 
 export const SCIATIQUE_AVOID = [

@@ -1,5 +1,5 @@
 // Test de fumée : node tests/fumee.mjs   (option --captures <dossier> pour garder les écrans)
-// 1. moteur du plan, 2. fichiers du mode hors ligne, 3. tous les onglets en clair et en sombre.
+// 1. moteur du plan (et tests/moteur.mjs), 2. fichiers du mode hors ligne, 3. tous les onglets en clair et en sombre.
 import { createServer } from 'node:http';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -7,6 +7,7 @@ import { join, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze, buildPlan, GOALS } from '../js/plan.js';
 import { demoActivities } from '../js/demo.js';
+import './moteur.mjs'; // reprise sciatique, haut du corps, doses
 
 const racine = fileURLToPath(new URL('..', import.meta.url));
 const erreurs = [];

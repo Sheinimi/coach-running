@@ -408,6 +408,42 @@ function spacedDays(days, n) {
   return best;
 }
 
+/** Haut du corps : 2 ou 3 séances par semaine, jamais deux jours de suite si possible,
+ *  de préférence un jour de repos sans autre renfo. Pas pendant une pause, ni le jour ou la veille d'une course.
+ *  Les séances alternent A (pousser, tirer, épaules, haut du dos) et B (pousser, tirer, biceps, triceps). */
+export function placeUpper(out, profile, weekStart, prevLast = null) {
+  const U = profile.upper;
+  if (!U?.on || !U.start) return [];
+  const freq = Number(U.freq) === 3 ? 3 : 2;
+  const raceIdx = out.findIndex((x) => x.session.type === 'race');
+  const cand = out.map((x, d) => ({ x, d })).filter(({ x, d }) => x.ymd >= U.start && !x.session.paused && !x.session.off
+    && x.session.type !== 'race' && !(raceIdx >= 0 && d === raceIdx - 1)
+    && !(prevLast && x.ymd === ymd(addDays(new Date(prevLast + 'T00:00'), 1)))); // pas au lendemain de la dernière séance
+  if (!cand.length) return [];
+  const score = ({ x }) => (['quality', 'long'].includes(x.session.type) ? 3 : 0) + (x.session.km > 0 ? 1 : 0)
+    + (x.routines.some((r) => ['itb', 'core', 'sciatique_renfo'].includes(r)) ? 2 : 0);
+  let n = Math.min(freq, cand.length);
+  let best = null;
+  const pick = (from, acc) => {
+    if (acc.length === n) {
+      const gap = acc.length > 1 ? Math.min(...acc.slice(1).map((c, i) => c.d - acc[i].d)) : 7;
+      const key = [gap >= 2 ? 0 : 1, acc.reduce((t, c) => t + score(c), 0), -gap];
+      const better = !best || (() => { for (let i = 0; i < key.length; i++) if (key[i] !== best.key[i]) return key[i] < best.key[i]; return false; })();
+      if (better) best = { key, acc: [...acc] };
+      return;
+    }
+    for (let i = from; i < cand.length; i++) pick(i + 1, [...acc, cand[i]]);
+  };
+  // Pas assez de place pour espacer les séances (semaine incomplète) : une de moins plutôt que deux jours de suite.
+  for (pick(0, []); n > 1 && best.key[0] === 1; ) { n--; best = null; pick(0, []); }
+  const wk = Math.round((weekStart - startOfWeek(new Date(U.start + 'T00:00'))) / (7 * dayMs));
+  return best.acc.map((c, k) => {
+    const rid = (wk * freq + k) % 2 === 0 ? 'haut_a' : 'haut_b';
+    c.x.routines.push(rid);
+    return c.x;
+  });
+}
+
 /** Remplace le contenu d'une semaine par la reprise sciatique, jour par jour. */
 function applyRehab(out, profile, checkins, todayYmd, P, ranMin) {
   const runDays = [...(profile.days?.length ? profile.days : [1, 3, 6])].map(Number).sort((a, b) => a - b);
@@ -554,6 +590,7 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
   let peak = baseline;
   let maxSimLoops = 0;
   const weeks = [];
+  let lastUpper = null; // dernière séance haut du corps placée
 
   for (let i = 0; i < shown; i++) {
     const start = addDays(wk0, 7 * i);
@@ -714,6 +751,8 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
       x.others = x.others || [];
     }
     applyRehab(out, profile, checkins, todayYmd, P, ranMin);
+    const up = placeUpper(out, profile, start, lastUpper);
+    if (up.length) lastUpper = up[up.length - 1].ymd;
     const rehabDays = out.filter((x) => x.rehab);
     if (pz.resume != null) explain.push(`Semaine du ${start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} : reprise après ta pause, volume à ${Math.round(pz.factor * 100)} %${pz.resume === 0 ? ', uniquement de l\'endurance' : ', une séance de qualité au maximum'}.`);
 
@@ -729,6 +768,7 @@ export function buildPlan(profile, metrics, checkins, today = new Date()) {
     if (maxSimLoops) explain.push(`Ta plus longue simulation : ${maxSimLoops} boucles. En course, l'adrénaline et les pauses permettent souvent d'en faire 2 à 3 fois plus.`);
     if (laps > Math.max(maxSimLoops, 1) * 3) warnings.push(`Objectif de ${laps} boucles ambitieux : avec ton volume, ta plus longue simulation fera ${maxSimLoops || 1} boucle(s). Un objectif de ${Math.max(2, (maxSimLoops || 1) * 3)} boucles serait plus raisonnable pour une première.`);
   }
+  if (profile.upper?.on) explain.push(`Haut du corps : ${Number(profile.upper.freq) === 3 ? 3 : 2} séances par semaine à partir du ${new Date(profile.upper.start + 'T00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}, en alternant A et B, de préférence les jours sans course ni autre renfo.`);
   // Reprise sciatique en cours : état et conseils du jour.
   let rehab = null;
   const rp = pauseOn(profile.pauses, todayYmd);

@@ -36,6 +36,12 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
   « Malade » allègent les jours suivants.
 - **Pause** (Réglages ou bouton ⋯) : 1 à 3 semaines ou sans date de fin, sans course ni renfo (routine dos douce
   optionnelle), puis reprise progressive (70 % puis 85 % du volume) ; les semaines de pause ne freinent pas la suite.
+- **Haut du corps** (Réglages, puis onglet Exercices) : musculation à la maison sans matériel à acheter, 2 ou 3 séances
+  par semaine qui alternent A (pousser, tirer, épaules, haut du dos) et B (pousser, tirer, biceps, triceps). Chaque
+  mouvement suit une échelle d'étapes (des pompes au mur aux pompes pieds surélevés) : 2 séances « Réussi » font
+  passer à l'étape suivante, « Trop facile » / « Trop dur » ajustent tout de suite. Placées les jours sans course ni
+  autre renfo, jamais deux jours de suite ni pendant une pause ; exercices compatibles sciatique.
+- **Test de fumée** : `node tests/fumee.mjs` (moteur du plan, `tests/moteur.mjs` pour la reprise sciatique, le haut du corps et les doses, cache hors ligne, onglets en clair et en sombre).
 - **Courbe de gêne** (Stats) : sciatique et genou sur 4 ou 12 semaines, gêne qui descend dans la jambe, jours de
   course, périodes de pause et de reprise ; moyenne et tendance de la semaine, tableau des relevés, et résumé texte à
   envoyer à son kiné ou ostéo.

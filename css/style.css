@@ -409,3 +409,13 @@ label.filebtn:focus-within { outline: 2px solid var(--accent); outline-offset: 2
 .pc-table table { font-size: .82rem; }
 .painchart .seg button { white-space: nowrap; }
 .pc-legend { margin: 0 0 6px; }
+
+/* Haut du corps : progression par étapes */
+.ladder { margin: 6px 0 2px 32px; }
+.ladder .row { gap: 6px; margin-top: 4px; }
+.ladder .chipbtn { margin-top: 0; }
+.steps-ladder { padding-left: 20px; margin: 6px 0; }
+.steps-ladder li { margin: 2px 0; color: var(--muted); }
+.steps-ladder li.cur { color: var(--text); font-weight: 700; }
+.steps-ladder li.past { text-decoration: line-through; text-decoration-color: var(--line); }
+#upperCard .seg { margin: 8px 0; }

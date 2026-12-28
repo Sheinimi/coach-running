@@ -1,6 +1,7 @@
 import * as src from './intervals.js';
 import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODES, PROGRESSION, startOfWeek, pauseOn, REHAB_LEVELS, REHAB_MINUTES, REHAB_RUNS_PER_STEP } from './plan.js';
 import { openGuide } from './guide.js';
+import { LADDERS, ladderStep } from './upper.js';
 import { STEPS, renderWizard, otherRow } from './wizard.js';
 import { sessionFeedback, FEELINGS } from './feedback.js';
 import { sessionDetail } from './details.js';
@@ -85,7 +86,7 @@ function recompute() {
 
 // ---------- Séances déplacées / sautées ----------
 const HARD = ['quality', 'long', 'race'];
-const RENFO = ['itb', 'core', 'sciatique_renfo'];
+const RENFO = ['itb', 'core', 'sciatique_renfo', 'haut_a', 'haut_b'];
 const SESSION_R = ['activation', 'post_run'];
 const REASONS = { temps: 'Pas le temps', fatigue: 'Fatigué', douleur: 'Douleur', malade: 'Malade' };
 const dayLabel = (d) => `${DAY_NAMES[(d.date.getDay() + 6) % 7].toLowerCase()} ${d.date.getDate()}`;
@@ -279,6 +280,53 @@ function exoBody(e) {
     </div>` : ''}`;
 }
 
+// ---------- Haut du corps : progression par étapes ----------
+const ladderState = (k) => profile.upper?.steps?.[k] || { i: 0, hits: 0, last: null };
+/** Où tu en es sur un mouvement : étape, prochaine étape, séances réussies. */
+function ladderInfo(k) {
+  const L = LADDERS[k], i = ladderStep(profile, k), st = ladderState(k);
+  return { L, i, n: L.steps.length, hits: i === ladderState(k).i ? st.hits || 0 : 0, next: L.steps[i + 1] || null, doneToday: st.last === ymd(new Date()) };
+}
+function ladderRow(e) {
+  const x = EXERCISES[e];
+  if (!x?.ladder) return '';
+  const q = ladderInfo(x.ladder);
+  return `<div class="ladder small">
+    <span class="muted">${h(q.L.name)} · étape ${q.i + 1}/${q.n}${q.next ? ` · ${q.hits}/2 séance${q.hits > 1 ? 's' : ''} réussie${q.hits > 1 ? 's' : ''} avant l'étape suivante : ${h(q.next.name)}` : ' · dernière étape'}</span>
+    <div class="row">
+      <button class="chipbtn ${q.doneToday ? 'on' : ''}" data-ladder="${x.ladder}|ok" aria-pressed="${q.doneToday}">✅ Réussi (toutes les reps)</button>
+      ${q.next ? `<button class="chipbtn" data-ladder="${x.ladder}|easy">😴 Trop facile</button>` : ''}
+      <button class="chipbtn" data-ladder="${x.ladder}|hard">😣 Trop dur</button>
+    </div></div>`;
+}
+
+function ladderAction(arg) {
+  const [k, a] = arg.split('|');
+  if (!LADDERS[k]) return;
+  const today = ymd(new Date());
+  const U = (profile.upper ||= { on: false, steps: {} });
+  U.steps ||= {};
+  const st = (U.steps[k] ||= { i: 0, hits: 0, last: null });
+  st.i = ladderStep(profile, k);
+  const L = LADDERS[k], max = L.steps.length - 1;
+  if (a === 'ok') {
+    if (st.last === today) return toast('Déjà noté aujourd\'hui : une séance réussie compte une fois.');
+    st.last = today;
+    st.hits = (st.hits || 0) + 1;
+    if (st.hits >= 2 && st.i < max) { st.i++; st.hits = 0; toast(`Bravo ! Étape suivante : ${L.steps[st.i].name}. Recommence à 8 répétitions.`); }
+    else toast(st.i >= max ? 'Bien joué : continue d\'ajouter des répétitions ou un peu de charge.' : 'Noté ! Encore 1 séance réussie et tu passes à l\'étape suivante.');
+  } else if (a === 'easy' && st.i < max) {
+    st.i++; st.hits = 0; st.last = null;
+    toast(`Étape suivante : ${L.steps[st.i].name}.`);
+  } else if (a === 'hard') {
+    st.hits = 0; st.last = null;
+    if (st.i > 0) { st.i--; toast(`Retour à : ${L.steps[st.i].name}. C'est comme ça qu'on progresse.`); }
+    else toast('Fais 2 séries de 5 seulement, et ajoute 1 répétition par séance : la force vient vite au début.');
+  } else return;
+  save('profile', profile);
+  render();
+}
+
 function routineBlock(day, rid) {
   const r = ROUTINES[rid];
   const exs = routineEx(rid, profile);
@@ -302,6 +350,7 @@ function routineBlock(day, rid) {
               <span><b>${h(x.name)}</b> <em>${h(x.dose)}</em></span>
             </label>
             <details class="howto" data-k="h:${day.ymd}:${rid}:${e}"><summary>Comment faire</summary>${exoBody(e)}</details>
+            ${ROUTINES[rid].ladders && day.ymd === ymd(new Date()) ? ladderRow(e) : ''}
           </li>`;
         }).join('')}
       </ul>
@@ -344,7 +393,7 @@ function checkinCard(date) {
   </section>`;
 }
 
-const STEP_OF = { activation: 0, post_run: 2, itb: 3, core: 3, sciatique_renfo: 3, sciatique: 4, sciatique_doux: 4 };
+const STEP_OF = { activation: 0, post_run: 2, itb: 3, core: 3, sciatique_renfo: 3, haut_a: 3, haut_b: 3, sciatique: 4, sciatique_doux: 4 };
 const STEP_TXT = ['Avant la séance', 'Séance', 'Juste après', 'Dans la journée', 'Quand tu veux'];
 const routineDone = (d, r) => routineEx(r, profile).every((x) => done[d]?.[r]?.[x]);
 
@@ -523,9 +572,28 @@ function weekModeSelect(w) {
     ${MODE_HELP[w.mode] ? `<small>${MODE_HELP[w.mode]}</small>` : ''}</div>`;
 }
 
+/** Onglet Exercices : les 2 séances du haut du corps et chaque progression, étape en cours mise en avant. */
+function upperExercises(list) {
+  const today = ymd(new Date());
+  return `<section class="card" id="upperEx"><h3>🏋️ Haut du corps</h3>
+    <p class="small">2 séances qui alternent : <b>A</b> pousser, tirer, épaules, haut du dos · <b>B</b> pousser, tirer, biceps, triceps. Chaque mouvement avance par étapes : 2 séances réussies (3 séries complètes, propres) font passer à l'étape suivante.</p>
+    ${profile.upper?.on ? '' : '<p class="small muted">Pas encore dans ton plan : active-le dans Réglages → Haut du corps.</p>'}
+    <div class="row"><button class="small" data-guide="${today}|haut_a">▶ Séance A maintenant</button><button class="small" data-guide="${today}|haut_b">▶ Séance B maintenant</button></div>
+    ${Object.entries(LADDERS).map(([k, L]) => {
+      const cur = ladderStep(profile, k);
+      return `<details class="exo ladder-card" data-k="lad:${k}"><summary><b>${L.icon} ${h(L.name)}</b> <em>étape ${cur + 1}/${L.steps.length} : ${h(L.steps[cur].name)}</em></summary>
+        <p class="small muted">${h(L.muscles)}</p>
+        <ol class="small steps-ladder">${L.steps.map((st, i) => `<li class="${i === cur ? 'cur' : i < cur ? 'past' : ''}">${i < cur ? '✓ ' : i === cur ? '👉 ' : ''}${h(st.name)}</li>`).join('')}</ol>
+        ${list([L.steps[cur].id])}
+        ${ladderRow(L.steps[cur].id)}
+      </details>`;
+    }).join('')}
+  </section>`;
+}
+
 function renderExercises() {
-  const used = new Set(Object.values(ROUTINES).flatMap((r) => r.ex));
-  const extra = Object.keys(EXERCISES).filter((e) => !used.has(e));
+  const used = new Set(Object.values(ROUTINES).filter((r) => !r.ladders).flatMap((r) => r.ex));
+  const extra = Object.keys(EXERCISES).filter((e) => !used.has(e) && !EXERCISES[e].ladder);
   const list = (ids) => ids.map((e) => {
     const x = exVar(e);
     const avoided = (x.avoid || []).some((k) => profile[k]);
@@ -542,7 +610,8 @@ function renderExercises() {
         <li><b>Après une séance dure ou une sortie longue</b> : juste des étirements doux. Le plan ne met pas de renfo ces jours-là.</li>
         <li><b>La veille d'une séance dure</b> : pas de renfo lourd, le plan l'évite.</li>
       </ul></section>
-    ${Object.entries(ROUTINES).map(([id, r]) => `<section class="card"><h3>${r.icon} ${h(r.name)} <small class="muted">${r.duration}</small></h3><p class="when">🕒 ${h(r.when)}</p><button class="small" data-guide="${ymd(new Date())}|${id}">▶ Faire maintenant (mode guidé)</button>${list(r.ex)}</section>`).join('')}
+    ${Object.entries(ROUTINES).filter(([, r]) => !r.ladders).map(([id, r]) => `<section class="card"><h3>${r.icon} ${h(r.name)} <small class="muted">${r.duration}</small></h3><p class="when">🕒 ${h(r.when)}</p><button class="small" data-guide="${ymd(new Date())}|${id}">▶ Faire maintenant (mode guidé)</button>${list(r.ex)}</section>`).join('')}
+    ${upperExercises(list)}
     ${extra.length ? `<section class="card"><h3>Optionnel</h3>${list(extra)}</section>` : ''}`;
 }
 
@@ -884,6 +953,7 @@ function renderSettings() {
     </section>
     ${rehabCard()}
     ${pauseCard()}
+    ${upperCard()}
     ${backupCard()}
     <section class="card">
       <h3>Réglage avancé</h3>
@@ -897,6 +967,36 @@ function renderSettings() {
       <button id="ics">📅 Exporter le plan vers mon agenda (.ics)</button>
       <p class="small muted">Le plus fiable : importe le fichier .ics dans Google Agenda ou Apple Calendrier, chaque jour aura un rappel à l'heure choisie. Ré-exporte après un changement de plan (les anciens événements sont remplacés).</p>
     </section>`;
+}
+
+// ---------- Réglages du haut du corps ----------
+function upperCard() {
+  const U = profile.upper || {};
+  const today = ymd(new Date());
+  const defStart = new Date().getMonth() === 11 ? `${new Date().getFullYear() + 1}-01-01` : today;
+  return `<section class="card" id="upperCard"><h3>🏋️ Haut du corps</h3>
+    <p class="small">Renfo / musculation à la maison, sans matériel à acheter (mur, table, chaise, cadre de porte, bouteilles, sac à dos). On part de pompes au mur et chaque mouvement avance par étapes selon tes séances, vers un haut du corps équilibré : pousser, tirer, épaules, posture, bras.</p>
+    ${U.on ? `<p class="small"><b>Actif</b> depuis le ${fmtDay(U.start, false)} · ${Number(U.freq) === 3 ? 3 : 2} séances par semaine.</p>
+      <ul class="small">${Object.entries(LADDERS).map(([k, L]) => `<li>${L.icon} ${h(L.name)} : étape ${ladderStep(profile, k) + 1}/${L.steps.length}, ${h(L.steps[ladderStep(profile, k)].name)}</li>`).join('')}</ul>` : ''}
+    <label>Commencer le <input type="date" id="upperStart" value="${h(U.start || defStart)}"></label>
+    <div class="seg" role="group" aria-label="Séances par semaine">${[2, 3].map((n) => `<button class="${(Number(U.freq) === 3 ? 3 : 2) === n ? 'on' : ''}" aria-pressed="${(Number(U.freq) === 3 ? 3 : 2) === n}" data-upper="freq|${n}">${n} séances / semaine</button>`).join('')}</div>
+    <p class="small muted">2 séances suffisent pour progresser au début. Elles se placent de préférence les jours sans course ni autre renfo, jamais deux jours de suite, et pas pendant une pause. Compatible avec ta sciatique : pas d'étirement du nerf, charges au-dessus de la tête uniquement assis.</p>
+    <div class="row">${U.on ? '<button class="ghost small" data-upper="off">Retirer du plan</button>' : '<button data-upper="on">Ajouter au plan</button>'}
+      ${U.steps && Object.keys(U.steps).length ? '<button class="ghost small" data-upper="reset">Recommencer à la 1re étape</button>' : ''}</div>
+  </section>`;
+}
+
+function upperAction(arg) {
+  const [a, v] = arg.split('|');
+  const U = (profile.upper ||= { on: false, freq: 2, steps: {} });
+  const start = $('#upperStart')?.value;
+  if (a === 'on') { U.on = true; U.start = start || ymd(new Date()); U.freq ||= 2; toast(`Haut du corps ajouté au plan à partir du ${fmtDay(U.start, false)}.`); }
+  else if (a === 'off') { U.on = false; toast('Haut du corps retiré du plan. Ta progression est gardée.'); }
+  else if (a === 'freq') { U.freq = Number(v); if (start) U.start = start; toast(`${v} séances par semaine.`); }
+  else if (a === 'reset') { if (!confirm('Revenir à la 1re étape de chaque mouvement ?')) return; U.steps = {}; toast('Progression remise à zéro.'); }
+  else return;
+  save('profile', profile);
+  render();
 }
 
 // ---------- Sauvegarde ----------
@@ -1201,6 +1301,8 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.sheet) return sheetAction(t.dataset.sheet);
   if (t.dataset.pause) return pauseAction(t.dataset.pause);
   if (t.dataset.rehab) return rehabAction(t.dataset.rehab);
+  if (t.dataset.ladder) return ladderAction(t.dataset.ladder);
+  if (t.dataset.upper) return upperAction(t.dataset.upper);
   if (t.dataset.prange) { painRange = Number(t.dataset.prange); render(); return; }
   if (t.dataset.painshare) return sharePain();
   if (t.dataset.backup === 'export') return exportData();
@@ -1230,7 +1332,8 @@ document.addEventListener('click', async (e) => {
       const x = exVar(e);
       return { id: e, name: x.name, dose: x.dose, how: x.how, baseHow: x.level !== 0 ? x.baseHow : null, baseName: x.baseName,
         feel: x.feel, notFeel: x.notFeel, mistakes: x.mistakes, tip: x.tip, steps: x.level >= 0 ? x.steps : null, video: x.video,
-        levelTxt: x.easy || x.hard ? LEVELS[x.level] : '', levelWord: x.level < 0 ? 'facile' : x.level > 0 ? 'plus dure' : '' };
+        rest: x.rest,
+        levelTxt: x.ladder ? `${LADDERS[x.ladder].name} · étape ${x.step + 1}/${LADDERS[x.ladder].steps.length}` : x.easy || x.hard ? LEVELS[x.level] : '', levelWord: x.level < 0 ? 'facile' : x.level > 0 ? 'plus dure' : '' };
     });
     openGuide({
       title: ROUTINES[rid].name, items, startAt: Math.max(0, exs.findIndex((e) => !st[e])),
@@ -1313,6 +1416,7 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', async (e) => {
   const t = e.target;
   if (t.id === 'importFile') { await importData(t.files?.[0]); t.value = ''; return; }
+  if (t.id === 'upperStart') { if (profile.upper?.on && t.value) { profile.upper.start = t.value; save('profile', profile); toast(`Haut du corps à partir du ${fmtDay(t.value, false)}.`); render(); } return; }
   if (t.dataset.ex) {
     const st = (done[t.dataset.day] ||= {})[t.dataset.routine] ||= {};
     st[t.dataset.ex] = t.checked;
