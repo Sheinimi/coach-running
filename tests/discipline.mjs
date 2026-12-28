@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import { shortDose, painExcuse, missedOn, ledger, newDebts } from '../js/discipline.js';
 import { newTopic, desiredSchedule, syncSchedule } from '../js/push.js';
+import { analyze, buildPlan } from '../js/plan.js';
+import { demoActivities } from '../js/demo.js';
+import { planToIcs } from '../js/ics.js';
 
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
@@ -71,7 +74,7 @@ eq(desiredSchedule([{ ymd: '2027-01-11', planned: true, complete: true }], now, 
 eq(desiredSchedule([{ ymd: '2027-01-11', planned: true, complete: false }], now, '20:00', '19:00').map((w) => w.seq), ['m-20270111', 'absent'], 'soir avant le matin : ignoré');
 
 const calls = [];
-const fake = (fail) => async (url, o) => { calls.push([o.method, url, o.body && JSON.parse(o.body)]); return { ok: !fail, status: fail ? 500 : 200 }; };
+const fake = (fail) => async (url, o) => { assert.ok(!o.headers, 'requête simple, sans en-tête'); calls.push([o.method, url, o.body && JSON.parse(o.body)]); return { ok: !fail, status: fail ? 500 : 200 }; };
 let r = await syncSchedule('coach-x', want, {}, now, 'https://app', fake());
 ok(r.sent === 5 && r.deleted === 0 && !r.error, 'premier envoi');
 const b = calls[0][2];
@@ -82,7 +85,7 @@ r = await syncSchedule('coach-x', want, r.stored, now, 'https://app', fake());
 ok(r.sent === 0 && r.deleted === 0 && calls.length === 0, 'rien de changé : aucun appel');
 const want2 = desiredSchedule([{ ...plan[0], complete: true }, ...plan.slice(1)], now, '07:30', '19:00');
 r = await syncSchedule('coach-x', want2, r.stored, now, 'https://app', fake());
-ok(r.deleted === 1 && calls[0][0] === 'DELETE' && calls[0][1] === 'https://ntfy.sh/coach-x/s-20270111', 'soir annulé quand c\'est fait');
+ok(r.deleted === 1 && calls[0][0] === 'GET' && calls[0][1] === 'https://ntfy.sh/coach-x/s-20270111/delete', 'soir annulé quand c\'est fait');
 calls.length = 0;
 r = await syncSchedule('coach-x', desiredSchedule(plan, now, '07:45', '19:00'), r.stored, now, 'https://app', fake());
 ok(r.sent === 3 && calls.every((c) => c[0] === 'POST'), 'heure changée : matins + soir republiés, même identifiant');
@@ -96,5 +99,15 @@ const off = await syncSchedule('coach-x', [], r.stored, later, 'https://app', fa
 ok(Object.keys(off.stored).length === 0, 'désactivé : tout annulé');
 const gone = await syncSchedule('coach-x', [], { 'm-20270101': { at: now.getTime() - 1 } }, now, 'https://app', fake());
 ok(gone.deleted === 0, 'rappels déjà délivrés oubliés sans appel');
+
+// Agenda : une alerte le matin et une le soir par jour prévu (le soir seulement s'il est après le matin)
+const pr = { goal: '10k', days: [1, 3, 6], longDay: 6, onboarded: true, otherSports: [], weekModes: {}, currentWeeklyKm: 20 };
+const ip = buildPlan(pr, analyze(demoActivities().items), {});
+const cnt = (t, re) => (t.match(re) || []).length;
+const ics1 = planToIcs(ip, '07:30', null, pr, '19:00');
+ok(cnt(ics1, /BEGIN:VALARM/g) === 2 * cnt(ics1, /BEGIN:VEVENT/g) && ics1.includes('TRIGGER;RELATED=START:PT690M'), 'agenda : 2 alertes');
+const ics2 = planToIcs(ip, '20:00', null, pr, '19:00');
+ok(cnt(ics2, /BEGIN:VALARM/g) === cnt(ics2, /BEGIN:VEVENT/g), 'agenda : soir avant matin ignoré');
+ok(planToIcs(ip, '07:30', null, pr).includes('PT690M'), 'agenda : soir par défaut 19 h');
 
 console.log(`Discipline et ntfy OK (${n} vérifications)`);

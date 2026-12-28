@@ -38,6 +38,10 @@ let daySnap = load('daySnap', {}); // ce qui était prévu chaque jour (course, 
 let debts = load('debts', {}); // haut du corps séché à rattraper : { [jour séché]: { rid, to } }
 // Le compteur ne juge que les jours à partir de cette version (pas de rétroactif).
 if (!profile.disciplineSince) { profile.disciplineSince = ymd(new Date()); save('profile', profile); }
+if (!profile.eveningTime) { profile.eveningTime = profile.ntfy?.evening || '19:00'; save('profile', profile); }
+// ntfy.sh refuse depuis décembre 2026 les envois venant d'une page web : on rend la notification de l'appli
+// à ceux qui l'avaient remplacée par ntfy.
+if (profile.ntfy?.on) { profile.ntfy.on = false; profile.notifications = true; save('profile', profile); }
 let selDay = null; // jour affiché dans « Aujourd'hui » (bande de la semaine)
 let sheet = null; // panneau « déplacer / sauter » ouvert : { date, reason }
 let syncing = false;
@@ -1034,7 +1038,7 @@ function renderSettings() {
       ${profile.ntfy?.on ? '' : `<label class="check"><input type="checkbox" id="notifications" ${profile.notifications ? 'checked' : ''}> Notification de l'appli (moins fiable : Chrome choisit le moment)</label>
       ${profile.notifications ? `<p class="small muted" id="bgState">${h(BG_TXT[bgState] || '')}</p>` : ''}`}
       <button id="ics">📅 Exporter le plan vers mon agenda (.ics)</button>
-      <p class="small muted">Le plus fiable : importe le fichier .ics dans Google Agenda ou Apple Calendrier, chaque jour aura un rappel à l'heure choisie. Ré-exporte après un changement de plan (les anciens événements sont remplacés).</p>
+      <p class="small muted">Le plus fiable : ouvre le fichier .ics avec Google Agenda. Chaque jour prévu aura une alerte le matin et une le soir, à l'heure, appli fermée. Ré-exporte après un changement de plan (les anciens événements sont remplacés).</p>
     </section>`;
 }
 
@@ -1518,7 +1522,7 @@ document.addEventListener('click', async (e) => {
     case 'demo': src.setCachedActivities(src.demoActivities()); tab = 'today'; render(); toast('Données de démo chargées.'); break;
     case 'sync': case 'syncBtn': await doSync(true); break;
     case 'disconnect': if (confirm('Déconnecter et effacer la clé de cet appareil ?')) { src.disconnect(); render(); } break;
-    case 'ics': downloadIcs(planToIcs(plan, profile.reminderTime, hrMax(), profile)); break;
+    case 'ics': downloadIcs(planToIcs(plan, profile.reminderTime, hrMax(), profile, profile.eveningTime)); break;
     case 'exportData': await exportData(); break;
   }
 });
@@ -1548,7 +1552,7 @@ document.addEventListener('change', async (e) => {
     (checkins[day] ||= {})[t.dataset.checkin] = Number(t.value);
     save('checkins', checkins); render(); return;
   }
-  if (['vdotOverride', 'reminderTime'].includes(t.id)) {
+  if (['vdotOverride', 'reminderTime', 'eveningTime'].includes(t.id)) {
     profile[t.id] = t.value;
   } else if (t.id === 'notifications') {
     if (t.checked) {
@@ -1628,7 +1632,7 @@ function scheduleNtfy(delay = 1500) {
 async function runNtfy() {
   if (ntfyBusy) return scheduleNtfy(3000);
   const N = profile.ntfy;
-  if (!N?.topic || !plan || !navigator.onLine) return;
+  if (!N?.topic || !plan || !navigator.onLine || (!N.on && !Object.keys(load('ntfySched', {})).length)) return;
   ntfyBusy = true;
   try {
     const now = new Date(), today = ymd(now);
@@ -1637,7 +1641,7 @@ async function runNtfy() {
     const res = await syncSchedule(N.topic, want, load('ntfySched', {}), now, appUrl());
     save('ntfySched', res.stored);
     N.lastSync = Date.now();
-    N.lastError = res.error || null;
+    N.lastError = res.error ? ntfyErr({ message: res.error }) : null;
     save('profile', profile);
     const el = $('#ntfyState');
     if (el) el.textContent = ntfyStateTxt();
@@ -1647,7 +1651,7 @@ async function runNtfy() {
 function ntfyStateTxt() {
   const N = profile.ntfy;
   if (!N?.on) return '';
-  if (N.lastError) return `⚠️ Dernier envoi raté (${N.lastError}). Nouvel essai à la prochaine ouverture, avec du réseau.`;
+  if (N.lastError) return `⚠️ Dernier envoi raté : ${N.lastError} Nouvel essai à la prochaine ouverture.`;
   const next = Object.entries(load('ntfySched', {})).filter(([seq, x]) => seq !== 'absent' && x.at > Date.now()).sort((a, b) => a[1].at - b[1].at)[0];
   if (!next) return N.lastSync ? 'Aucun rappel à programmer pour les 3 prochains jours.' : 'Programmation en cours…';
   const d = new Date(next[1].at);
@@ -1657,20 +1661,16 @@ function ntfyStateTxt() {
 }
 
 function ntfyBlock() {
-  const N = profile.ntfy;
-  if (!N?.on) return `<div class="ntfy">
-    <p class="small"><b>🔔 Notifications fiables avec ntfy</b> (appli Android gratuite) : ton rappel arrive à l'heure, appli fermée, et un 2e rappel le soir si ta journée n'est pas cochée.</p>
-    <ol class="small"><li>Installe <b>ntfy</b> depuis le Play Store (ou F-Droid).</li><li>Touche « Activer » ci-dessous, puis « S'abonner dans ntfy ».</li><li>Envoie-toi un test.</li></ol>
-    <button data-ntfy="on">Activer les notifications ntfy</button></div>`;
-  const link = `ntfy://ntfy.sh/${encodeURIComponent(N.topic)}?display=Coach+Running`;
-  return `<div class="ntfy">
-    <p class="small"><b>🔔 Notifications ntfy activées</b> : le matin à l'heure ci-dessus, et le soir si ta journée n'est pas cochée (le rappel du soir est annulé dès que c'est fait).</p>
-    <label>Rappel du soir <input type="time" id="ntfyEvening" value="${h(N.evening || '19:00')}"></label>
-    <div class="row"><a class="btn" href="${h(link)}">📲 S'abonner dans ntfy</a><button class="ghost small" data-ntfy="test">Envoyer un test</button><button class="ghost small" data-ntfy="copy">Copier le sujet</button></div>
-    <p class="small muted" id="ntfyState">${h(ntfyStateTxt())}</p>
-    <p class="small muted">Dans ntfy, ouvre le sujet « Coach Running » et active la <b>livraison instantanée</b> : sinon Android peut retarder les rappels. Les textes ne disent rien de ta santé. Ton sujet (${h(N.topic)}) sert de mot de passe : ne le partage pas. Les rappels sont programmés 3 jours à l'avance au plus : ouvre l'appli au moins tous les 3 jours, sinon ntfy t'enverra un dernier rappel pour te le dire.</p>
-    <button class="ghost small" data-ntfy="off">Désactiver</button></div>`;
+  return `<label>Rappel du soir (agenda) <input type="time" id="eveningTime" value="${h(profile.eveningTime || '19:00')}"></label>
+    <p class="small muted">Le rappel ntfy n'est plus possible : depuis décembre 2026, ntfy.sh refuse les envois venant d'une page web (lutte contre les abus). En attendant mieux, le plus fiable est l'agenda ci-dessous : 2 alertes par jour prévu, le matin et le soir.</p>`;
 }
+
+// Si la page encore chargée est l'ancienne (ntfy.sh pas encore autorisé), le dire clairement.
+let ntfyBlocked = false;
+document.addEventListener('securitypolicyviolation', (e) => { if (/ntfy\.sh/.test(e.blockedURI)) ntfyBlocked = true; });
+const ntfyErr = (e) => ntfyBlocked
+  ? 'Ancienne version encore chargée : ferme complètement l\'appli (balaye-la des applis récentes) puis rouvre-la.'
+  : /fetch|network/i.test(e.message) ? 'ntfy.sh injoignable : vérifie ta connexion (ou un bloqueur de pubs / DNS privé qui bloquerait ntfy.sh).' : e.message;
 
 async function ntfyAction(a) {
   const N = profile.ntfy;
@@ -1688,7 +1688,7 @@ async function ntfyAction(a) {
     render();
   } else if (a === 'test' && N?.topic) {
     try { await sendTest(N.topic, appUrl()); toast('Test envoyé : il doit arriver dans ntfy d\'ici quelques secondes.'); }
-    catch (e) { toast('Envoi impossible : ' + e.message + '. Vérifie ta connexion.', true); }
+    catch (e) { toast('Envoi impossible. ' + ntfyErr(e), true); }
   } else if (a === 'copy' && N?.topic) {
     try { await navigator.clipboard.writeText(N.topic); toast('Sujet copié : dans ntfy, « + » puis colle-le.'); } catch { toast(N.topic); }
   }

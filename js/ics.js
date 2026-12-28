@@ -10,8 +10,10 @@ const fold = (line) => {
   return out.join('\r\n');
 };
 
-export function planToIcs(plan, reminderTime = '07:30', hrMax = null, profile = {}) {
+export function planToIcs(plan, reminderTime = '07:30', hrMax = null, profile = {}, evening = '19:00') {
   const [hh, mm] = reminderTime.split(':');
+  const toMin = (t) => { const [a, b] = String(t || '').split(':').map(Number); return a * 60 + (b || 0); };
+  const gap = toMin(evening) - toMin(reminderTime); // 2e alerte le soir, si après celle du matin
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Coach Running//FR', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Coach Running'];
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -35,6 +37,7 @@ export function planToIcs(plan, reminderTime = '07:30', hrMax = null, profile = 
         fold(`SUMMARY:${esc(summary)}`),
         fold(`DESCRIPTION:${esc(desc)}`),
         'BEGIN:VALARM', 'ACTION:DISPLAY', fold(`DESCRIPTION:${esc(summary)}`), 'TRIGGER:PT0M', 'END:VALARM',
+        ...(gap > 15 ? ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Pas encore fait ? Même la version courte compte.', `TRIGGER;RELATED=START:PT${gap}M`, 'END:VALARM'] : []),
         'END:VEVENT',
       );
     }

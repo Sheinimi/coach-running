@@ -2,8 +2,10 @@
 // les rappels des 3 prochains jours. Ils arrivent à l'heure même appli fermée.
 // Chaque rappel a un identifiant fixe (jour + moment) : le reprogrammer le remplace, et on peut l'annuler
 // (rappel du soir supprimé quand la journée est faite). Les textes restent neutres : rien sur la santé.
+// Requêtes « simples » (pas d'en-tête Content-Type, annulation par GET) : le navigateur n'a pas besoin
+// de l'autorisation préalable du serveur (pré-requête CORS), une cause fréquente de « Failed to fetch ».
 
-export const NTFY = 'https://ntfy.sh';
+export const NTFY = 'https://ntfy.sh/';
 const MAX_AHEAD = 3 * 864e5 - 15 * 60e3; // limite de ntfy.sh : 3 jours (marge de 15 min)
 const MIN_AHEAD = 60e3;
 
@@ -57,7 +59,7 @@ export async function syncSchedule(topic, want, stored, now, click, fetchFn = fe
     // Le rappel « absent » n'est repoussé que s'il a pris plus de 6 h de retard sur la dernière ouverture.
     if (cur && (w.kind === 'absent' ? w.at - cur.at < 6 * 3600e3 : cur.at === w.at)) continue;
     try {
-      const r = await fetchFn(NTFY, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const r = await fetchFn(NTFY, { method: 'POST',
         body: JSON.stringify({ topic, ...MSG[w.kind], click, delay: String(Math.round(w.at / 1000)), sequence_id: w.seq }) });
       if (!r.ok) throw new Error(`ntfy ${r.status}`);
       next[w.seq] = { at: w.at };
@@ -67,7 +69,7 @@ export async function syncSchedule(topic, want, stored, now, click, fetchFn = fe
   for (const seq of Object.keys(next)) {
     if (wantBy[seq]) continue;
     try {
-      const r = await fetchFn(`${NTFY}/${encodeURIComponent(topic)}/${encodeURIComponent(seq)}`, { method: 'DELETE' });
+      const r = await fetchFn(`${NTFY}${encodeURIComponent(topic)}/${encodeURIComponent(seq)}/delete`, { method: 'GET', cache: 'no-store' });
       if (!r.ok && r.status !== 404) throw new Error(`ntfy ${r.status}`);
       delete next[seq];
       deleted++;
@@ -78,7 +80,7 @@ export async function syncSchedule(topic, want, stored, now, click, fetchFn = fe
 
 /** Notification immédiate, pour vérifier que le téléphone la reçoit. */
 export async function sendTest(topic, click, fetchFn = fetch) {
-  const r = await fetchFn(NTFY, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const r = await fetchFn(NTFY, { method: 'POST',
     body: JSON.stringify({ topic, title: 'Coach Running', message: 'Ça marche ! Tes rappels arriveront ici.', tags: ['white_check_mark'], click }) });
   if (!r.ok) throw new Error(`ntfy ${r.status}`);
 }

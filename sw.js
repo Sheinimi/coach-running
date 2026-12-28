@@ -1,5 +1,5 @@
 // Service worker : fonctionnement hors ligne et notifications.
-const CACHE = 'coach-v29';
+const CACHE = 'coach-v30';
 const DATA_CACHE = 'coach-data'; // données du rappel, écrites par l'appli
 const ASSETS = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plan.js', 'js/vdot.js', 'js/intervals.js', 'js/demo.js', 'js/wizard.js', 'js/feedback.js', 'js/details.js', 'js/guide.js', 'js/exercises.js', 'js/upper.js', 'js/discipline.js', 'js/push.js', 'js/ics.js', 'icon.svg', 'manifest.webmanifest'];
 
@@ -16,7 +16,9 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    // no-cache : toujours revalider auprès du serveur (sinon le cache HTTP du navigateur peut servir
+    // une ancienne page pendant 10 min après une mise à jour, avec d'anciennes règles de sécurité).
+    fetch(e.request.url, { cache: 'no-cache' })
       .then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return r; })
       .catch(() => caches.match(e.request, { ignoreSearch: true }))
   );

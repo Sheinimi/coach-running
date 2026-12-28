@@ -62,10 +62,9 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
 - **Rappels** : export `.ics` vers ton agenda (le plus fiable) + notification quotidienne. Sur Android avec
   Chrome, appli installée, elle peut aussi arriver appli fermée : Chrome réveille l'appli de temps en temps,
   mais choisit lui-même le moment.
-- **Notifications ntfy** (Réglages → Rappels, appli Android gratuite *ntfy*) : à chaque ouverture, l'appli programme
-  sur ntfy.sh les rappels des 3 prochains jours (limite du service gratuit) : le matin à l'heure choisie, et le soir
-  si la journée n'est pas cochée (annulé dès qu'elle l'est). Les textes sont neutres, rien sur la santé. Le sujet est
-  tiré au hasard sur le téléphone et sert de mot de passe. Sans ouverture pendant 3 jours, un dernier rappel le signale.
+- **Rappels dans l'agenda** : l'export `.ics` met 2 alertes par jour prévu, le matin à l'heure choisie et le soir
+  (19 h par défaut). Les notifications ntfy ont été retirées : depuis décembre 2026, ntfy.sh refuse les envois venant
+  d'une page web (anti-abus). Il faudrait un petit relais côté serveur pour les rétablir.
 - **Pas de zéro** : sauter une séance sans raison propose d'abord une version courte (15 min faciles, ou 1 série de
   chaque exercice, ≈ 8 min). Pour sauter quand même, il faut écrire « je sèche ». Un haut du corps séché revient une
   seule fois, le premier jour libre sans haut du corps la veille ni le lendemain. Aujourd'hui affiche les séances
