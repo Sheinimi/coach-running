@@ -114,4 +114,3 @@ export async function syncDetails(items, isRun) {
   return det;
 }
 
-export { demoActivities } from './demo.js';

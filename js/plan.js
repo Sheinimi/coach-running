@@ -120,7 +120,6 @@ export function analyze(activities, now = new Date()) {
 
 /** VDOT retenu et explication : saisie manuelle > records déclarés > entraînements. */
 export function resolveVdot(profile, metrics, now = new Date()) {
-  if (Number(profile.vdotOverride)) return { vdot: Number(profile.vdotOverride), source: 'Valeur saisie manuellement.' };
   let best = null;
   for (const [k, r] of Object.entries(profile.records || {})) {
     const t = parseTime(r?.time);

@@ -6,9 +6,9 @@ import { createRequire } from 'node:module';
 import { join, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze, buildPlan, GOALS } from '../js/plan.js';
-import { demoActivities } from '../js/demo.js';
+import { demoActivities } from './demo.mjs';
 import './moteur.mjs'; // reprise sciatique, haut du corps, doses
-import './discipline.mjs'; // pas de zéro, dette, rappels ntfy (fetch simulé)
+import './discipline.mjs'; // pas de zéro, dette, alertes de l'agenda
 
 const racine = fileURLToPath(new URL('..', import.meta.url));
 const erreurs = [];
@@ -50,10 +50,12 @@ if (chromium) {
       page.on('pageerror', (e) => erreurs.push(`${theme} : ${e.message}`));
       page.on('console', (m) => m.type() === 'error' && erreurs.push(`${theme}, console : ${m.text()}`));
       await page.goto(url);
-      await page.evaluate((p) => { localStorage.clear(); localStorage.setItem('profile', JSON.stringify({ ...p, goal: '10k', onboarded: true })); }, base);
+      await page.evaluate(([p, items]) => {
+        localStorage.clear();
+        localStorage.setItem('profile', JSON.stringify({ ...p, goal: '10k', onboarded: true }));
+        localStorage.setItem('activities', JSON.stringify({ items, syncedAt: Date.now(), demo: true }));
+      }, [base, demoActivities().items]);
       await page.reload();
-      await page.click('nav [data-tab=settings]');
-      await page.click('#demo');
       for (const onglet of ['today', 'week', 'exercises', 'stats', 'settings']) {
         await page.click(`nav [data-tab=${onglet}]`);
         const texte = await page.innerText('#main');

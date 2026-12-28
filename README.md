@@ -59,12 +59,8 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
 - **Synchro automatique** à l'ouverture de l'appli (si la dernière date de plus de 10 min), avec l'heure de la
   dernière synchro dans l'en-tête.
 - **Progression** (onglet Stats) : km de la semaine, séances et routines faites, courbe de ta forme.
-- **Rappels** : export `.ics` vers ton agenda (le plus fiable) + notification quotidienne. Sur Android avec
-  Chrome, appli installée, elle peut aussi arriver appli fermée : Chrome réveille l'appli de temps en temps,
-  mais choisit lui-même le moment.
-- **Rappels dans l'agenda** : l'export `.ics` met 2 alertes par jour prévu, le matin à l'heure choisie et le soir
-  (19 h par défaut). Les notifications ntfy ont été retirées : depuis décembre 2026, ntfy.sh refuse les envois venant
-  d'une page web (anti-abus). Il faudrait un petit relais côté serveur pour les rétablir.
+- **Rappels** : l'export `.ics` vers ton agenda met 2 alertes par jour prévu, le matin et le soir (19 h par défaut).
+  Ré-exporte après un changement de plan ou d'heure.
 - **Pas de zéro** : sauter une séance sans raison propose d'abord une version courte (15 min faciles, ou 1 série de
   chaque exercice, ≈ 8 min). Pour sauter quand même, il faut écrire « je sèche ». Un haut du corps séché revient une
   seule fois, le premier jour libre sans haut du corps la veille ni le lendemain. Aujourd'hui affiche les séances

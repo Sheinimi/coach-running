@@ -426,7 +426,5 @@ label.filebtn:focus-within { outline: 2px solid var(--accent); outline-offset: 2
 .debt { margin: .3rem 0; padding: .35rem .5rem; border-radius: 6px; background: var(--warn-soft); color: var(--warn); }
 .sechee { display: block; margin: .8rem 0 .4rem; }
 .sechee input { display: block; width: 100%; margin-top: .3rem; }
-.ntfy ol { margin: .3rem 0 .6rem 1.1rem; padding: 0; }
-.ntfy .row { flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
 a.btn { display: inline-block; padding: .55rem .9rem; border-radius: 10px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
 @media (prefers-color-scheme: dark) { a.btn { color: #0b1514; } }

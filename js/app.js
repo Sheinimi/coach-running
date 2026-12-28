@@ -3,7 +3,6 @@ import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODE
 import { openGuide } from './guide.js';
 import { LADDERS, ladderStep } from './upper.js';
 import { COUNTED, EXCUSES, UPPER, shortDose, painExcuse, ledger, newDebts } from './discipline.js';
-import { newTopic, desiredSchedule, syncSchedule, sendTest } from './push.js';
 import { STEPS, renderWizard, otherRow } from './wizard.js';
 import { sessionFeedback, FEELINGS } from './feedback.js';
 import { sessionDetail } from './details.js';
@@ -17,9 +16,9 @@ const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
 const DEFAULT_PROFILE = {
   goal: '10k', raceDate: '', days: [1, 3, 6], longDay: 6,
-  itb: true, sciatique: true, vdotOverride: '', records: {}, otherSports: [],
+  itb: true, sciatique: true, records: {}, otherSports: [],
   priority: 'equilibre', maxQuality: 'auto', weekModes: {}, onboarded: false,
-  reminderTime: '07:30', notifications: false,
+  reminderTime: '07:30',
 };
 let profile = { ...DEFAULT_PROFILE, ...load('profile', {}) };
 // Date de départ du plan : la progression se compte à partir d'elle (posée au 1er lancement de cette version).
@@ -39,9 +38,10 @@ let debts = load('debts', {}); // haut du corps séché à rattraper : { [jour s
 // Le compteur ne juge que les jours à partir de cette version (pas de rétroactif).
 if (!profile.disciplineSince) { profile.disciplineSince = ymd(new Date()); save('profile', profile); }
 if (!profile.eveningTime) { profile.eveningTime = profile.ntfy?.evening || '19:00'; save('profile', profile); }
-// ntfy.sh refuse depuis décembre 2026 les envois venant d'une page web : on rend la notification de l'appli
-// à ceux qui l'avaient remplacée par ntfy.
-if (profile.ntfy?.on) { profile.ntfy.on = false; profile.notifications = true; save('profile', profile); }
+// Réglages retirés : ntfy, forme saisie à la main, notification de l'appli.
+if ('vdotOverride' in profile || 'notifications' in profile) { delete profile.vdotOverride; delete profile.notifications; save('profile', profile); }
+if (profile.ntfy) { delete profile.ntfy; save('profile', profile); }
+for (const k of ['ntfySched', 'lastNotified']) localStorage.removeItem(k);
 let selDay = null; // jour affiché dans « Aujourd'hui » (bande de la semaine)
 let sheet = null; // panneau « déplacer / sauter » ouvert : { date, reason }
 let syncing = false;
@@ -1009,7 +1009,7 @@ function renderSettings() {
              <li>Colle la clé ci-dessous et clique sur « Tester et connecter ».</li>
            </ol>
            <label>Clé API intervals.icu <input id="apiKey" type="password" autocomplete="off" spellcheck="false"></label>
-           <div class="row"><button id="connect">Tester et connecter</button><button class="ghost" id="demo">Essayer avec des données de démo</button></div>
+           <div class="row"><button id="connect">Tester et connecter</button></div>
            <p class="small muted">🔒 La clé reste uniquement sur cet appareil et n'est envoyée qu'à intervals.icu. Elle donne accès à ton compte intervals.icu : ne la partage pas, et régénère-la si tu perds ton téléphone.</p>`}
     </section>
     <section class="card">
@@ -1028,17 +1028,11 @@ function renderSettings() {
     ${upperCard()}
     ${backupCard()}
     <section class="card">
-      <h3>Réglage avancé</h3>
-      <label>VDOT manuel (prioritaire sur tes records et tes entraînements) <input id="vdotOverride" type="number" step="0.5" min="25" max="85" value="${h(profile.vdotOverride)}"></label>
-    </section>
-    <section class="card">
-      <h3>Rappels</h3>
-      <label>Heure du rappel du matin <input type="time" id="reminderTime" value="${h(profile.reminderTime)}"></label>
-      ${ntfyBlock()}
-      ${profile.ntfy?.on ? '' : `<label class="check"><input type="checkbox" id="notifications" ${profile.notifications ? 'checked' : ''}> Notification de l'appli (moins fiable : Chrome choisit le moment)</label>
-      ${profile.notifications ? `<p class="small muted" id="bgState">${h(BG_TXT[bgState] || '')}</p>` : ''}`}
+      <h3>Rappels (agenda)</h3>
+      <label>Alerte du matin <input type="time" id="reminderTime" value="${h(profile.reminderTime)}"></label>
+      <label>Alerte du soir <input type="time" id="eveningTime" value="${h(profile.eveningTime || '19:00')}"></label>
       <button id="ics">📅 Exporter le plan vers mon agenda (.ics)</button>
-      <p class="small muted">Le plus fiable : ouvre le fichier .ics avec Google Agenda. Chaque jour prévu aura une alerte le matin et une le soir, à l'heure, appli fermée. Ré-exporte après un changement de plan (les anciens événements sont remplacés).</p>
+      <p class="small muted">Ouvre le fichier .ics avec Google Agenda : chaque jour prévu aura une alerte le matin et une le soir, à l'heure, appli fermée. Ré-exporte après un changement de plan (les anciens événements sont remplacés).</p>
     </section>`;
 }
 
@@ -1362,13 +1356,11 @@ function render() {
 function _render() {
   recompute();
   syncLabel();
-  writeReminderData();
-  scheduleNtfy();
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   if (wiz) { $('#main').innerHTML = renderWizard(wiz.draft, wiz.step, acts.items.length && !acts.demo ? metrics : null); return; }
   const views = { today: renderToday, week: renderWeek, exercises: renderExercises, stats: renderStats, settings: renderSettings };
   $('#main').innerHTML = !acts.items.length && tab !== 'settings' && tab !== 'exercises'
-    ? `<section class="card"><h2>Bienvenue 👋</h2><p>Connecte ta montre Garmin (via intervals.icu) pour que le plan s'appuie sur tes vraies données, ou essaie avec des données de démo.</p><button data-go="settings">Configurer</button></section>`
+    ? `<section class="card"><h2>Bienvenue 👋</h2><p>Connecte ta montre Garmin (via intervals.icu) pour que le plan s'appuie sur tes vraies données.</p><button data-go="settings">Configurer</button></section>`
     : views[tab]();
 }
 
@@ -1411,7 +1403,6 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.sheet) return sheetAction(t.dataset.sheet);
   if (t.dataset.pause) return pauseAction(t.dataset.pause);
   if (t.dataset.rehab) return rehabAction(t.dataset.rehab);
-  if (t.dataset.ntfy) return ntfyAction(t.dataset.ntfy);
   if (t.dataset.ladder) return ladderAction(t.dataset.ladder);
   if (t.dataset.upper) return upperAction(t.dataset.upper);
   if (t.dataset.prange) { painRange = Number(t.dataset.prange); render(); return; }
@@ -1450,7 +1441,7 @@ document.addEventListener('click', async (e) => {
     });
     openGuide({
       title: ROUTINES[rid].name + (short ? ' · version courte' : ''), items, startAt: Math.max(0, exs.findIndex((e) => !st[e])),
-      onDone: (id) => { const r = ((done[day] ||= {})[rid] ||= {}); r[id] = true; if (short) r._short = true; save('done', done); scheduleNtfy(); },
+      onDone: (id) => { const r = ((done[day] ||= {})[rid] ||= {}); r[id] = true; if (short) r._short = true; save('done', done); },
       onClose: () => render(),
     });
     return;
@@ -1462,7 +1453,6 @@ document.addEventListener('click', async (e) => {
     const all = exs.every((x) => st[x]);
     exs.forEach((x) => (st[x] = !all));
     save('done', done);
-    scheduleNtfy();
     const box = t.closest('.routine');
     box.querySelectorAll('input[data-ex]').forEach((i) => (i.checked = !all));
     refreshRoutine(box, day, rid);
@@ -1519,7 +1509,6 @@ document.addEventListener('click', async (e) => {
       } catch (err) { toast(err.message, true); render(); }
       break;
     }
-    case 'demo': src.setCachedActivities(src.demoActivities()); tab = 'today'; render(); toast('Données de démo chargées.'); break;
     case 'sync': case 'syncBtn': await doSync(true); break;
     case 'disconnect': if (confirm('Déconnecter et effacer la clé de cet appareil ?')) { src.disconnect(); render(); } break;
     case 'ics': downloadIcs(planToIcs(plan, profile.reminderTime, hrMax(), profile, profile.eveningTime)); break;
@@ -1529,7 +1518,6 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('change', async (e) => {
   const t = e.target;
-  if (t.id === 'ntfyEvening' && profile.ntfy && t.value) { profile.ntfy.evening = t.value; save('profile', profile); toast(`Rappel du soir à ${t.value}.`); scheduleNtfy(0); return; }
   if (t.id === 'importFile') { await importData(t.files?.[0]); t.value = ''; return; }
   if (t.id === 'upperStart') { if (profile.upper?.on && t.value) { profile.upper.start = t.value; save('profile', profile); toast(`Haut du corps à partir du ${fmtDay(t.value, false)}.`); render(); } return; }
   if (t.dataset.ex) {
@@ -1537,7 +1525,6 @@ document.addEventListener('change', async (e) => {
     st[t.dataset.ex] = t.checked;
     save('done', done);
     refreshRoutine(t.closest('.routine'), t.dataset.day, t.dataset.routine); // mise à jour sur place, sans tout redessiner
-    scheduleNtfy(); // rappel du soir annulé si la journée est faite
     return;
   }
   if (t.closest('#wizard')) return; // les réponses sont lues à la fin de chaque étape
@@ -1552,18 +1539,11 @@ document.addEventListener('change', async (e) => {
     (checkins[day] ||= {})[t.dataset.checkin] = Number(t.value);
     save('checkins', checkins); render(); return;
   }
-  if (['vdotOverride', 'reminderTime', 'eveningTime'].includes(t.id)) {
+  if (['reminderTime', 'eveningTime'].includes(t.id)) {
     profile[t.id] = t.value;
-  } else if (t.id === 'notifications') {
-    if (t.checked) {
-      const perm = await Notification.requestPermission();
-      if (perm !== 'granted') { t.checked = false; return toast('Notifications refusées par le navigateur.', true); }
-    }
-    profile.notifications = t.checked;
   } else return;
   save('profile', profile);
-  if (t.id === 'notifications' || t.id === 'reminderTime') { writeReminderData(); setupBackgroundReminder(); }
-  toast('Plan mis à jour.');
+  toast('Ré-exporte l\'agenda pour appliquer la nouvelle heure.');
   render();
 });
 
@@ -1599,167 +1579,19 @@ async function doSync(manual = false) {
   }
 }
 
-// ---------- Rappels ----------
-// Les données du rappel sont aussi rangées dans le cache, que le service worker sait lire :
-// il peut ainsi notifier en arrière-plan, appli fermée (synchronisation périodique de Chrome sur Android).
-const DATA_CACHE = 'coach-data';
-async function dataGet(k) { try { const r = await (await caches.open(DATA_CACHE)).match(`./__data/${k}`); return r ? r.json() : null; } catch { return null; } }
-async function dataPut(k, v) { try { await (await caches.open(DATA_CACHE)).put(`./__data/${k}`, new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } })); } catch { /* pas de cache */ } }
-
-/** Texte du rappel d'un jour, ou null s'il n'y a rien à faire. */
-function reminderText(day) {
-  const pending = day.routines.filter((r) => !routineEx(r, profile).every((x) => done[day.ymd]?.[r]?.[x]));
-  const parts = [];
-  if (day.session.type !== 'rest' && !runsOn(day.ymd).length) parts.push(`${day.session.title}${day.session.km ? ` (${day.session.km} km)` : ''}`);
-  parts.push(...pending.map((r) => ROUTINES[r].name));
-  if (day.rehab && parts.length) parts.push('note ta gêne');
-  return parts.length ? parts.join(' · ') : null;
-}
-
-// ---------- Notifications ntfy ----------
-const appUrl = () => location.origin + location.pathname;
-const NO_REMIND = ['activation', 'post_run'];
-const dayPlanned = (x) => !x.session.paused && !x.session.off && (x.session.km > 0 || x.routines.some((r) => !NO_REMIND.includes(r)));
-const dayComplete = (x) => (x.session.km > 0 ? runsOn(x.ymd).length > 0 : true) && x.routines.filter((r) => !NO_REMIND.includes(r)).every((r) => routineDone(x.ymd, r));
-let ntfyTimer = null, ntfyBusy = false;
-
-function scheduleNtfy(delay = 1500) {
-  if (!profile.ntfy?.topic) return;
-  clearTimeout(ntfyTimer);
-  ntfyTimer = setTimeout(runNtfy, delay);
-}
-
-async function runNtfy() {
-  if (ntfyBusy) return scheduleNtfy(3000);
-  const N = profile.ntfy;
-  if (!N?.topic || !plan || !navigator.onLine || (!N.on && !Object.keys(load('ntfySched', {})).length)) return;
-  ntfyBusy = true;
-  try {
-    const now = new Date(), today = ymd(now);
-    const days = allDays().filter((x) => x.ymd >= today).slice(0, 4).map((x) => ({ ymd: x.ymd, planned: dayPlanned(x), complete: dayComplete(x) }));
-    const want = N.on ? desiredSchedule(days, now, profile.reminderTime || '07:30', N.evening || '19:00') : [];
-    const res = await syncSchedule(N.topic, want, load('ntfySched', {}), now, appUrl());
-    save('ntfySched', res.stored);
-    N.lastSync = Date.now();
-    N.lastError = res.error ? ntfyErr({ message: res.error }) : null;
-    save('profile', profile);
-    const el = $('#ntfyState');
-    if (el) el.textContent = ntfyStateTxt();
-  } finally { ntfyBusy = false; }
-}
-
-function ntfyStateTxt() {
-  const N = profile.ntfy;
-  if (!N?.on) return '';
-  if (N.lastError) return `⚠️ Dernier envoi raté : ${N.lastError} Nouvel essai à la prochaine ouverture.`;
-  const next = Object.entries(load('ntfySched', {})).filter(([seq, x]) => seq !== 'absent' && x.at > Date.now()).sort((a, b) => a[1].at - b[1].at)[0];
-  if (!next) return N.lastSync ? 'Aucun rappel à programmer pour les 3 prochains jours.' : 'Programmation en cours…';
-  const d = new Date(next[1].at);
-  const k = Math.round((new Date(ymd(d) + 'T12:00') - new Date(ymd(new Date()) + 'T12:00')) / 864e5);
-  const when = k === 0 ? 'aujourd\'hui' : k === 1 ? 'demain' : d.toLocaleDateString('fr-FR', { weekday: 'long' });
-  return `✔ Prochain rappel : ${when} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}.`;
-}
-
-function ntfyBlock() {
-  return `<label>Rappel du soir (agenda) <input type="time" id="eveningTime" value="${h(profile.eveningTime || '19:00')}"></label>
-    <p class="small muted">Le rappel ntfy n'est plus possible : depuis décembre 2026, ntfy.sh refuse les envois venant d'une page web (lutte contre les abus). En attendant mieux, le plus fiable est l'agenda ci-dessous : 2 alertes par jour prévu, le matin et le soir.</p>`;
-}
-
-// Si la page encore chargée est l'ancienne (ntfy.sh pas encore autorisé), le dire clairement.
-let ntfyBlocked = false;
-document.addEventListener('securitypolicyviolation', (e) => { if (/ntfy\.sh/.test(e.blockedURI)) ntfyBlocked = true; });
-const ntfyErr = (e) => ntfyBlocked
-  ? 'Ancienne version encore chargée : ferme complètement l\'appli (balaye-la des applis récentes) puis rouvre-la.'
-  : /fetch|network/i.test(e.message) ? 'ntfy.sh injoignable : vérifie ta connexion (ou un bloqueur de pubs / DNS privé qui bloquerait ntfy.sh).' : e.message;
-
-async function ntfyAction(a) {
-  const N = profile.ntfy;
-  if (a === 'on') {
-    profile.ntfy = { evening: '19:00', ...(N || {}), on: true, topic: N?.topic || newTopic() };
-    profile.notifications = false; // une seule source de rappels, pas de doublons
-    save('profile', profile);
-    writeReminderData(); setupBackgroundReminder();
-    toast('Activé. Touche maintenant « S\'abonner dans ntfy ».');
-    render(); scheduleNtfy(0);
-  } else if (a === 'off' && N) {
-    N.on = false; save('profile', profile);
-    await runNtfy(); // annule les rappels déjà programmés
-    toast('Notifications ntfy désactivées, rappels programmés annulés.');
-    render();
-  } else if (a === 'test' && N?.topic) {
-    try { await sendTest(N.topic, appUrl()); toast('Test envoyé : il doit arriver dans ntfy d\'ici quelques secondes.'); }
-    catch (e) { toast('Envoi impossible. ' + ntfyErr(e), true); }
-  } else if (a === 'copy' && N?.topic) {
-    try { await navigator.clipboard.writeText(N.topic); toast('Sujet copié : dans ntfy, « + » puis colle-le.'); } catch { toast(N.topic); }
-  }
-}
-
-let lastReminderData = '';
-function writeReminderData() {
-  if (!('caches' in window) || !plan) return;
-  const today = ymd(new Date());
-  const days = {};
-  for (const d of allDays().filter((x) => x.ymd >= today).slice(0, 14)) { const t = reminderText(d); if (t) days[d.ymd] = t; }
-  const data = { enabled: !!profile.notifications && !profile.ntfy?.on, time: profile.reminderTime || '07:30', days };
-  const str = JSON.stringify(data);
-  if (str === lastReminderData) return;
-  lastReminderData = str;
-  dataPut('reminders', data);
-}
-
-let bgState = '';
-const BG_TXT = {
-  on: '✔ Rappel en arrière-plan activé : il peut arriver même appli fermée. C\'est Chrome qui choisit le moment (au mieux toutes les 12 h environ), donc pas forcément à l\'heure pile, et certains jours il peut manquer.',
-  denied: 'Rappel en arrière-plan non autorisé par Chrome. Il faut que l\'appli soit installée sur l\'écran d\'accueil et ouverte régulièrement ; Chrome l\'autorise ensuite de lui-même.',
-  unsupported: 'Ce navigateur ne permet pas de réveiller l\'appli en arrière-plan (seul Chrome sur Android le fait) : le rappel n\'arrive que quand l\'appli est ouverte.',
-};
-async function setupBackgroundReminder() {
-  try {
-    const reg = await navigator.serviceWorker?.ready;
-    if (!reg) return;
-    if (!('periodicSync' in reg)) bgState = 'unsupported';
-    else if (!profile.notifications || Notification.permission !== 'granted') { await reg.periodicSync.unregister('daily-reminder').catch(() => {}); bgState = ''; }
-    else {
-      const st = await navigator.permissions?.query({ name: 'periodic-background-sync' }).catch(() => null);
-      if (st && st.state !== 'granted') bgState = 'denied';
-      else { await reg.periodicSync.register('daily-reminder', { minInterval: 4 * 3600e3 }); bgState = 'on'; }
-    }
-  } catch { bgState = 'denied'; }
-  const el = $('#bgState');
-  if (el) el.textContent = BG_TXT[bgState] || '';
-}
-
-async function checkReminder() {
-  writeReminderData();
-  if (profile.ntfy?.on || !profile.notifications || Notification.permission !== 'granted') return;
-  const now = new Date();
-  const today = ymd(now);
-  const [hh, mm] = profile.reminderTime.split(':').map(Number);
-  if (now.getHours() * 60 + now.getMinutes() < hh * 60 + mm) return;
-  if (load('lastNotified') === today || (await dataGet('notified')) === today) return;
-  const day = allDays().find((d) => d.ymd === today);
-  const body = day && reminderText(day);
-  if (!body) return;
-  save('lastNotified', today);
-  await dataPut('notified', today);
-  const reg = await navigator.serviceWorker?.ready;
-  const opts = { body, icon: 'icon.svg', tag: 'daily' };
-  reg ? reg.showNotification('Au programme aujourd\'hui', opts) : new Notification('Au programme aujourd\'hui', opts);
-}
-
 // ---------- Démarrage ----------
 (async function init() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   render();
   const { syncedAt, demo } = src.getCachedActivities();
   if (src.isConnected() && !demo && Date.now() - syncedAt > STALE) doSync();
-  checkReminder();
-  setupBackgroundReminder();
-  setInterval(checkReminder, 60e3);
+  // Ancienne notification de l'appli retirée : on désinscrit le réveil en arrière-plan et ses données.
+  navigator.serviceWorker?.ready.then((r) => r.periodicSync?.unregister('daily-reminder')).catch(() => {});
+  if ('caches' in window) caches.delete('coach-data').catch(() => {});
   setInterval(syncLabel, 30e3);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
-    render(); checkReminder();
+    render();
     if (src.isConnected() && isStale()) doSync();
   });
 })();
