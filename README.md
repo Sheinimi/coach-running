@@ -62,6 +62,15 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
 - **Rappels** : export `.ics` vers ton agenda (le plus fiable) + notification quotidienne. Sur Android avec
   Chrome, appli installée, elle peut aussi arriver appli fermée : Chrome réveille l'appli de temps en temps,
   mais choisit lui-même le moment.
+- **Notifications ntfy** (Réglages → Rappels, appli Android gratuite *ntfy*) : à chaque ouverture, l'appli programme
+  sur ntfy.sh les rappels des 3 prochains jours (limite du service gratuit) : le matin à l'heure choisie, et le soir
+  si la journée n'est pas cochée (annulé dès qu'elle l'est). Les textes sont neutres, rien sur la santé. Le sujet est
+  tiré au hasard sur le téléphone et sert de mot de passe. Sans ouverture pendant 3 jours, un dernier rappel le signale.
+- **Pas de zéro** : sauter une séance sans raison propose d'abord une version courte (15 min faciles, ou 1 série de
+  chaque exercice, ≈ 8 min). Pour sauter quand même, il faut écrire « je sèche ». Un haut du corps séché revient une
+  seule fois, le premier jour libre sans haut du corps la veille ni le lendemain. Aujourd'hui affiche les séances
+  séchées du mois et les semaines complètes d'affilée. Jamais rien ne compte un jour de douleur, de maladie, de pause,
+  ou si la gêne notée (sciatique ou genou) est « Gênante » ou plus, ce jour-là ou la veille.
 - **« Pourquoi ce plan ? »** (onglet Stats) explique d'où viennent le volume de départ, le plafond et les allures.
 
 Tout est stocké dans le navigateur (localStorage). Il n'y a pas de serveur.

@@ -419,3 +419,14 @@ label.filebtn:focus-within { outline: 2px solid var(--accent); outline-offset: 2
 .steps-ladder li.cur { color: var(--text); font-weight: 700; }
 .steps-ladder li.past { text-decoration: line-through; text-decoration-color: var(--line); }
 #upperCard .seg { margin: 8px 0; }
+
+/* Pas de zéro : compteur, rattrapage, verrou « je sèche » */
+.disc { margin: .6rem 0 0; padding: .45rem .6rem; border-radius: 8px; background: var(--accent-soft); }
+.disc.bad { background: var(--warn-soft); color: var(--warn); }
+.debt { margin: .3rem 0; padding: .35rem .5rem; border-radius: 6px; background: var(--warn-soft); color: var(--warn); }
+.sechee { display: block; margin: .8rem 0 .4rem; }
+.sechee input { display: block; width: 100%; margin-top: .3rem; }
+.ntfy ol { margin: .3rem 0 .6rem 1.1rem; padding: 0; }
+.ntfy .row { flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
+a.btn { display: inline-block; padding: .55rem .9rem; border-radius: 10px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
+@media (prefers-color-scheme: dark) { a.btn { color: #0b1514; } }

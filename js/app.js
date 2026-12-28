@@ -2,6 +2,8 @@ import * as src from './intervals.js';
 import { analyze, buildPlan, GOALS, DAY_NAMES, ymd, isRun, sportLabel, WEEK_MODES, PROGRESSION, startOfWeek, pauseOn, REHAB_LEVELS, REHAB_MINUTES, REHAB_RUNS_PER_STEP } from './plan.js';
 import { openGuide } from './guide.js';
 import { LADDERS, ladderStep } from './upper.js';
+import { COUNTED, EXCUSES, UPPER, shortDose, painExcuse, ledger, newDebts } from './discipline.js';
+import { newTopic, desiredSchedule, syncSchedule, sendTest } from './push.js';
 import { STEPS, renderWizard, otherRow } from './wizard.js';
 import { sessionFeedback, FEELINGS } from './feedback.js';
 import { sessionDetail } from './details.js';
@@ -32,6 +34,10 @@ let planSnap = load('planSnap', {}); // séance prévue, figée le jour même, p
 let moves = load('moves', {}); // séance déplacée : { [jour d'origine]: { to } }
 let skips = load('skips', {}); // séance sautée ou remplacée : { [jour]: { mode, reason } }
 let vdotHist = load('vdotHist', {}); // forme (VDOT) relevée chaque semaine
+let daySnap = load('daySnap', {}); // ce qui était prévu chaque jour (course, renfos), pour le compteur des séances séchées
+let debts = load('debts', {}); // haut du corps séché à rattraper : { [jour séché]: { rid, to } }
+// Le compteur ne juge que les jours à partir de cette version (pas de rétroactif).
+if (!profile.disciplineSince) { profile.disciplineSince = ymd(new Date()); save('profile', profile); }
 let selDay = null; // jour affiché dans « Aujourd'hui » (bande de la semaine)
 let sheet = null; // panneau « déplacer / sauter » ouvert : { date, reason }
 let syncing = false;
@@ -55,6 +61,8 @@ function recompute() {
   metrics = analyze(acts.items);
   plan = buildPlan({ ...profile, _feelings: feelings }, metrics, checkins);
   applyOverrides();
+  applyDebts();
+  snapDays();
   // Fige la séance prévue des jours écoulés de la semaine (tant qu'aucune course n'a été faite ce jour-là).
   const today = ymd(new Date());
   let changed = false;
@@ -81,6 +89,46 @@ function recompute() {
       keys.slice(0, Math.max(0, keys.length - 52)).forEach((k) => delete vdotHist[k]);
       save('vdotHist', vdotHist);
     }
+  }
+}
+
+// ---------- Pas de zéro : relevé des jours, dettes, compteur ----------
+const ranKm = () => { const o = {}; for (const r of metrics.runs || []) { const k = ymd(r.date); o[k] = (o[k] || 0) + r.distance / 1000; } return o; };
+const discCtx = () => ({ done, ranKm: ranKm(), checkins, skips });
+
+/** Relève ce qui est prévu chaque jour (course, renfos comptés) ; figé une fois le jour passé, même sans ouvrir l'appli ce jour-là. */
+function snapDays() {
+  const today = ymd(new Date());
+  let changed = false;
+  for (const d of allDays()) {
+    if (d.ymd < today && daySnap[d.ymd]) continue;
+    const r = {};
+    for (const rid of d.routines) if (COUNTED.includes(rid)) r[rid] = routineEx(rid, profile);
+    const snap = { km: d.session.km || 0, r, debt: d.debt || [], paused: !!d.session.paused };
+    if (JSON.stringify(daySnap[d.ymd]) !== JSON.stringify(snap)) { daySnap[d.ymd] = snap; changed = true; }
+  }
+  if (changed) {
+    const limit = ymd(new Date(Date.now() - 70 * 864e5));
+    for (const k of Object.keys(daySnap)) if (k < limit) delete daySnap[k];
+    save('daySnap', daySnap);
+  }
+}
+
+/** Un haut du corps séché revient une fois, le premier jour libre ; il apparaît dans la journée avec « Rattrapage ». */
+function applyDebts() {
+  const today = ymd(new Date());
+  const days = allDays();
+  const fresh = newDebts(daySnap, debts, days, discCtx(), today, profile.disciplineSince);
+  if (Object.keys(fresh).length) { Object.assign(debts, fresh); toast('Haut du corps séché : il revient au programme, une seule fois.'); }
+  const limit = ymd(new Date(Date.now() - 30 * 864e5));
+  for (const k of Object.keys(debts)) if (k < limit) delete debts[k];
+  save('debts', debts);
+  for (const [from, x] of Object.entries(debts)) {
+    const d = days.find((y) => y.ymd === x.to);
+    if (!d || d.session.paused || d.session.off) continue;
+    if (!d.routines.includes(x.rid)) d.routines.push(x.rid);
+    d.debt = [...(d.debt || []), x.rid];
+    d.debtFrom = { ...(d.debtFrom || {}), [x.rid]: from };
   }
 }
 
@@ -123,7 +171,14 @@ function applyOverrides() {
     if (d.session.type === 'rest') continue;
     const orig = d.session;
     d.routines = d.routines.filter((r) => !SESSION_R.includes(r));
-    if (sk.mode === 'replace') {
+    if (sk.mode === 'short') {
+      // Pas de zéro : une version courte plutôt que rien.
+      const min = orig.rehab ? 10 : 15;
+      const km = Math.max(1.5, Math.round(((min * 60) / plan.paces.Eslow) * 2) / 2);
+      d.session = { type: 'easy', recovery: true, short: true, replaced: true, title: `Version courte : ${min} min faciles`, km, pace: plan.paces.Eslow,
+        desc: `À la place de « ${orig.title} » : ${min} min très faciles (${fmtPace(plan.paces.Eslow)}/km ou plus lent). Pas envie, mais pas zéro : c'est ça qui construit.` };
+      d.routines.push('post_run');
+    } else if (sk.mode === 'replace') {
       const km = Math.max(3, Math.round(1800 / plan.paces.E));
       d.session = { type: 'easy', replaced: true, title: 'Footing facile 30 min', km, pace: plan.paces.E,
         desc: `À la place de « ${orig.title} » : 30 min faciles (${fmtPace(plan.paces.E)}/km ou plus lent), sans rien forcer.` };
@@ -339,8 +394,11 @@ function routineBlock(day, rid) {
         <span>${r.icon} ${h(r.name)} <small>${r.duration}</small></span>
         <span class="progress">${n}/${exs.length}</span>
       </summary>
+      ${day.debt?.includes(rid) ? `<p class="small debt">↩ Rattrapage : séchée le ${h(fmtDay(day.debtFrom[rid]))}. Si tu la sèches encore, elle ne reviendra pas, mais elle comptera.</p>` : ''}
       <p class="when">🕒 ${h(r.when)}</p>
-      <button class="small guide-btn" data-guide="${day.ymd}|${rid}">▶ Mode guidé (minuteur)</button>
+      <div class="row"><button class="small guide-btn" data-guide="${day.ymd}|${rid}">▶ Mode guidé (minuteur)</button>
+      ${COUNTED.includes(rid) && !complete ? `<button class="ghost small" data-guide="${day.ymd}|${rid}|short">⏱ Version courte (≈ 8 min)</button>` : ''}</div>
+      ${state._short && complete ? '<p class="small muted">✔ Faite en version courte.</p>' : ''}
       <ul class="exlist">
         ${exs.map((e) => {
           const x = exVar(e);
@@ -507,6 +565,15 @@ function pauseBanner(today) {
   </div>`;
 }
 
+/** Compteur du mois : séances séchées et semaines complètes d'affilée. */
+function disciplineLine(today) {
+  const { monthMissed, streak } = ledger(daySnap, discCtx(), today, profile.disciplineSince);
+  const month = new Date(today + 'T12:00').toLocaleDateString('fr-FR', { month: 'long' });
+  return `<p class="small disc ${monthMissed ? 'bad' : ''}">${monthMissed
+    ? `📉 <b>${monthMissed} séance${monthMissed > 1 ? 's' : ''} séchée${monthMissed > 1 ? 's' : ''}</b> en ${month}`
+    : `💪 Aucune séance séchée en ${month}`}${streak ? ` · 🔥 ${streak} semaine${streak > 1 ? 's' : ''} complète${streak > 1 ? 's' : ''} d'affilée` : ''}</p>`;
+}
+
 function renderToday() {
   const today = ymd(new Date());
   const days = allDays();
@@ -533,6 +600,7 @@ function renderToday() {
       ${!isToday ? `<button class="ghost small" data-sel="${today}">← Revenir à aujourd'hui</button>` : ''}
       ${timeline(day, today)}
       ${nextR ? `<button class="cta" data-guide="${day.ymd}|${nextR}">▶ Démarrer : ${h(ROUTINES[nextR].name)}</button>` : ''}
+      ${isToday ? disciplineLine(today) : ''}
     </section>
     ${isToday && !plan.rehab ? checkinCard(today) : ''}
     ${week.rehab ? '' : `<section class="card">${weekModeSelect(week)}</section>`}
@@ -961,9 +1029,10 @@ function renderSettings() {
     </section>
     <section class="card">
       <h3>Rappels</h3>
-      <label>Heure du rappel <input type="time" id="reminderTime" value="${h(profile.reminderTime)}"></label>
-      <label class="check"><input type="checkbox" id="notifications" ${profile.notifications ? 'checked' : ''}> Notification quotidienne de l'appli</label>
-      ${profile.notifications ? `<p class="small muted" id="bgState">${h(BG_TXT[bgState] || '')}</p>` : ''}
+      <label>Heure du rappel du matin <input type="time" id="reminderTime" value="${h(profile.reminderTime)}"></label>
+      ${ntfyBlock()}
+      ${profile.ntfy?.on ? '' : `<label class="check"><input type="checkbox" id="notifications" ${profile.notifications ? 'checked' : ''}> Notification de l'appli (moins fiable : Chrome choisit le moment)</label>
+      ${profile.notifications ? `<p class="small muted" id="bgState">${h(BG_TXT[bgState] || '')}</p>` : ''}`}
       <button id="ics">📅 Exporter le plan vers mon agenda (.ics)</button>
       <p class="small muted">Le plus fiable : importe le fichier .ics dans Google Agenda ou Apple Calendrier, chaque jour aura un rappel à l'heure choisie. Ré-exporte après un changement de plan (les anciens événements sont remplacés).</p>
     </section>`;
@@ -1001,7 +1070,7 @@ function upperAction(arg) {
 
 // ---------- Sauvegarde ----------
 // Tout ce qui fait ton historique. La clé intervals.icu n'y est jamais : le fichier peut se perdre ou se partager.
-const BACKUP_KEYS = ['profile', 'checkins', 'done', 'feelings', 'exLevels', 'planSnap', 'moves', 'skips', 'vdotHist', 'uiOpen', 'activities', 'activity_details'];
+const BACKUP_KEYS = ['profile', 'checkins', 'done', 'feelings', 'exLevels', 'planSnap', 'daySnap', 'debts', 'moves', 'skips', 'vdotHist', 'uiOpen', 'activities', 'activity_details'];
 const daysSince = (d) => Math.round((new Date(ymd(new Date()) + 'T12:00') - new Date(d + 'T12:00')) / 864e5);
 
 async function exportData() {
@@ -1094,7 +1163,7 @@ function renderSheet() {
     <span class="grip" aria-hidden="true"></span>
     <h2>${h(s.title)}</h2>
     <p class="small muted">Prévue ${d.ymd === today ? 'aujourd\'hui' : 'le ' + dayLabel(d)}${s.km ? ` · ${s.km} km` : ''}</p>
-    ${overridden ? `<p class="small">Cette journée a déjà été modifiée.</p><button class="wide" data-sheet="undo">↩ Revenir au plan prévu</button>` : s.type === 'rest' ? `
+    ${sheet.gate ? gateHtml(d) : overridden ? `<p class="small">Cette journée a déjà été modifiée.</p><button class="wide" data-sheet="undo">↩ Revenir au plan prévu</button>` : s.type === 'rest' ? `
     <h4>Pas de séance ce jour-là</h4>
     <button class="opt wide" data-sheet="off"><b>Journée off</b><small>Ni renfo, ni routine ce jour-là (rendez-vous, voyage…). Le renfo est reporté si possible.</small></button>` : `
     <h4>Déplacer à…</h4>
@@ -1115,6 +1184,29 @@ function renderSheet() {
   </div>`;
 }
 
+/** Sauter sans raison valable (douleur, maladie, gêne notée) passe d'abord par « pas de zéro ». */
+function needsGate(date) {
+  const d = allDays().find((x) => x.ymd === date);
+  if (!d || EXCUSES.includes(sheet.reason) || painExcuse(checkins, date)) return false;
+  return d.session.km > 0 || d.routines.some((r) => COUNTED.includes(r));
+}
+
+function gateHtml(d) {
+  const s = d.session;
+  const renfo = d.routines.filter((r) => COUNTED.includes(r) && !routineDone(d.ymd, r));
+  const min = s.rehab ? 10 : 15;
+  return `<h3>🚫 Pas de zéro</h3>
+    <p class="small">Pas envie, ça arrive. Une version courte vaut bien mieux que rien : c'est la régularité qui construit, pas la séance parfaite.</p>
+    ${s.km > 0 ? `<button class="opt wide" data-sheet="short"><b>Version courte : ${min} min très faciles</b><small>à la place de « ${h(s.title)} »</small></button>` : ''}
+    ${renfo.map((r) => `<button class="opt wide" data-guide="${d.ymd}|${r}|short"><b>▶ ${h(ROUTINES[r].name)} en version courte</b><small>1 série de chaque exercice, environ 8 min</small></button>`).join('')}
+    <label class="small sechee">Ou écris « je sèche » pour sauter quand même. Ça comptera dans ton compteur du mois${d.routines.some((r) => UPPER.includes(r)) ? ', et le haut du corps reviendra une fois' : ''}.
+      <input id="secheInput" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="je sèche"></label>
+    <button class="ghost wide" data-sheet="sechee">Sauter quand même</button>
+    <p class="small hint">Douleur ou maladie : dis-le, et rien ne compte contre toi. Le repos fait alors partie du plan.</p>
+    <div class="row"><button class="ghost small" data-sheet="excuse|douleur">🤕 J'ai mal</button><button class="ghost small" data-sheet="excuse|malade">🤒 Je suis malade</button></div>
+    <button class="ghost wide" data-sheet="ungate">← Retour</button>`;
+}
+
 function sheetAction(a) {
   const [act, arg] = a.split('|');
   const date = sheet.date;
@@ -1130,6 +1222,19 @@ function sheetAction(a) {
     moves[date] = { to: arg };
     const d = allDays().find((x) => x.ymd === arg);
     toast(`Séance déplacée au ${dayLabel(d)}.`);
+  } else if (act === 'ungate') { sheet.gate = null; return renderSheet(); }
+  else if ((act === 'skip' || act === 'off') && needsGate(date)) { sheet.gate = act; return renderSheet(); }
+  else if (act === 'excuse' && sheet.gate) {
+    skips[date] = { mode: sheet.gate, reason: arg };
+    toast(arg === 'malade' ? 'Repos : soigne-toi, rien ne compte contre toi.' : 'Repos : rien ne compte contre toi. Note ta gêne pour que le plan s\'adapte.');
+  } else if (act === 'sechee' && sheet.gate) {
+    const typed = ($('#secheInput')?.value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (typed !== 'je seche') { toast('Écris « je sèche » pour confirmer.', true); $('#secheInput')?.focus(); return; }
+    skips[date] = { mode: sheet.gate, reason: sheet.reason || null, sechee: true };
+    toast('Séchée : elle compte dans ton compteur du mois.');
+  } else if (act === 'short') {
+    skips[date] = { mode: 'short', reason: sheet.reason || null };
+    toast('Version courte : pas zéro, c\'est ce qui compte 💪');
   } else if (act === 'skip' || act === 'replace' || act === 'off') {
     skips[date] = { mode: act, reason: sheet.reason || null };
     if (['fatigue', 'malade'].includes(sheet.reason)) {
@@ -1254,6 +1359,7 @@ function _render() {
   recompute();
   syncLabel();
   writeReminderData();
+  scheduleNtfy();
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   if (wiz) { $('#main').innerHTML = renderWizard(wiz.draft, wiz.step, acts.items.length && !acts.demo ? metrics : null); return; }
   const views = { today: renderToday, week: renderWeek, exercises: renderExercises, stats: renderStats, settings: renderSettings };
@@ -1301,6 +1407,7 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.sheet) return sheetAction(t.dataset.sheet);
   if (t.dataset.pause) return pauseAction(t.dataset.pause);
   if (t.dataset.rehab) return rehabAction(t.dataset.rehab);
+  if (t.dataset.ntfy) return ntfyAction(t.dataset.ntfy);
   if (t.dataset.ladder) return ladderAction(t.dataset.ladder);
   if (t.dataset.upper) return upperAction(t.dataset.upper);
   if (t.dataset.prange) { painRange = Number(t.dataset.prange); render(); return; }
@@ -1325,19 +1432,21 @@ document.addEventListener('click', async (e) => {
     save('checkins', checkins); render(); return;
   }
   if (t.dataset.guide) {
-    const [day, rid] = t.dataset.guide.split('|');
+    const [day, rid, mode] = t.dataset.guide.split('|');
+    const short = mode === 'short';
+    if (sheet) { sheet = null; renderSheet(); }
     const exs = routineEx(rid, profile);
     const st = done[day]?.[rid] || {};
     const items = exs.map((e) => {
       const x = exVar(e);
-      return { id: e, name: x.name, dose: x.dose, how: x.how, baseHow: x.level !== 0 ? x.baseHow : null, baseName: x.baseName,
+      return { id: e, name: x.name, dose: short ? shortDose(x.dose) : x.dose, how: x.how, baseHow: x.level !== 0 ? x.baseHow : null, baseName: x.baseName,
         feel: x.feel, notFeel: x.notFeel, mistakes: x.mistakes, tip: x.tip, steps: x.level >= 0 ? x.steps : null, video: x.video,
         rest: x.rest,
         levelTxt: x.ladder ? `${LADDERS[x.ladder].name} · étape ${x.step + 1}/${LADDERS[x.ladder].steps.length}` : x.easy || x.hard ? LEVELS[x.level] : '', levelWord: x.level < 0 ? 'facile' : x.level > 0 ? 'plus dure' : '' };
     });
     openGuide({
-      title: ROUTINES[rid].name, items, startAt: Math.max(0, exs.findIndex((e) => !st[e])),
-      onDone: (id) => { ((done[day] ||= {})[rid] ||= {})[id] = true; save('done', done); },
+      title: ROUTINES[rid].name + (short ? ' · version courte' : ''), items, startAt: Math.max(0, exs.findIndex((e) => !st[e])),
+      onDone: (id) => { const r = ((done[day] ||= {})[rid] ||= {}); r[id] = true; if (short) r._short = true; save('done', done); scheduleNtfy(); },
       onClose: () => render(),
     });
     return;
@@ -1349,6 +1458,7 @@ document.addEventListener('click', async (e) => {
     const all = exs.every((x) => st[x]);
     exs.forEach((x) => (st[x] = !all));
     save('done', done);
+    scheduleNtfy();
     const box = t.closest('.routine');
     box.querySelectorAll('input[data-ex]').forEach((i) => (i.checked = !all));
     refreshRoutine(box, day, rid);
@@ -1415,6 +1525,7 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('change', async (e) => {
   const t = e.target;
+  if (t.id === 'ntfyEvening' && profile.ntfy && t.value) { profile.ntfy.evening = t.value; save('profile', profile); toast(`Rappel du soir à ${t.value}.`); scheduleNtfy(0); return; }
   if (t.id === 'importFile') { await importData(t.files?.[0]); t.value = ''; return; }
   if (t.id === 'upperStart') { if (profile.upper?.on && t.value) { profile.upper.start = t.value; save('profile', profile); toast(`Haut du corps à partir du ${fmtDay(t.value, false)}.`); render(); } return; }
   if (t.dataset.ex) {
@@ -1422,6 +1533,7 @@ document.addEventListener('change', async (e) => {
     st[t.dataset.ex] = t.checked;
     save('done', done);
     refreshRoutine(t.closest('.routine'), t.dataset.day, t.dataset.routine); // mise à jour sur place, sans tout redessiner
+    scheduleNtfy(); // rappel du soir annulé si la journée est faite
     return;
   }
   if (t.closest('#wizard')) return; // les réponses sont lues à la fin de chaque étape
@@ -1500,13 +1612,95 @@ function reminderText(day) {
   return parts.length ? parts.join(' · ') : null;
 }
 
+// ---------- Notifications ntfy ----------
+const appUrl = () => location.origin + location.pathname;
+const NO_REMIND = ['activation', 'post_run'];
+const dayPlanned = (x) => !x.session.paused && !x.session.off && (x.session.km > 0 || x.routines.some((r) => !NO_REMIND.includes(r)));
+const dayComplete = (x) => (x.session.km > 0 ? runsOn(x.ymd).length > 0 : true) && x.routines.filter((r) => !NO_REMIND.includes(r)).every((r) => routineDone(x.ymd, r));
+let ntfyTimer = null, ntfyBusy = false;
+
+function scheduleNtfy(delay = 1500) {
+  if (!profile.ntfy?.topic) return;
+  clearTimeout(ntfyTimer);
+  ntfyTimer = setTimeout(runNtfy, delay);
+}
+
+async function runNtfy() {
+  if (ntfyBusy) return scheduleNtfy(3000);
+  const N = profile.ntfy;
+  if (!N?.topic || !plan || !navigator.onLine) return;
+  ntfyBusy = true;
+  try {
+    const now = new Date(), today = ymd(now);
+    const days = allDays().filter((x) => x.ymd >= today).slice(0, 4).map((x) => ({ ymd: x.ymd, planned: dayPlanned(x), complete: dayComplete(x) }));
+    const want = N.on ? desiredSchedule(days, now, profile.reminderTime || '07:30', N.evening || '19:00') : [];
+    const res = await syncSchedule(N.topic, want, load('ntfySched', {}), now, appUrl());
+    save('ntfySched', res.stored);
+    N.lastSync = Date.now();
+    N.lastError = res.error || null;
+    save('profile', profile);
+    const el = $('#ntfyState');
+    if (el) el.textContent = ntfyStateTxt();
+  } finally { ntfyBusy = false; }
+}
+
+function ntfyStateTxt() {
+  const N = profile.ntfy;
+  if (!N?.on) return '';
+  if (N.lastError) return `⚠️ Dernier envoi raté (${N.lastError}). Nouvel essai à la prochaine ouverture, avec du réseau.`;
+  const next = Object.entries(load('ntfySched', {})).filter(([seq, x]) => seq !== 'absent' && x.at > Date.now()).sort((a, b) => a[1].at - b[1].at)[0];
+  if (!next) return N.lastSync ? 'Aucun rappel à programmer pour les 3 prochains jours.' : 'Programmation en cours…';
+  const d = new Date(next[1].at);
+  const k = Math.round((new Date(ymd(d) + 'T12:00') - new Date(ymd(new Date()) + 'T12:00')) / 864e5);
+  const when = k === 0 ? 'aujourd\'hui' : k === 1 ? 'demain' : d.toLocaleDateString('fr-FR', { weekday: 'long' });
+  return `✔ Prochain rappel : ${when} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}.`;
+}
+
+function ntfyBlock() {
+  const N = profile.ntfy;
+  if (!N?.on) return `<div class="ntfy">
+    <p class="small"><b>🔔 Notifications fiables avec ntfy</b> (appli Android gratuite) : ton rappel arrive à l'heure, appli fermée, et un 2e rappel le soir si ta journée n'est pas cochée.</p>
+    <ol class="small"><li>Installe <b>ntfy</b> depuis le Play Store (ou F-Droid).</li><li>Touche « Activer » ci-dessous, puis « S'abonner dans ntfy ».</li><li>Envoie-toi un test.</li></ol>
+    <button data-ntfy="on">Activer les notifications ntfy</button></div>`;
+  const link = `ntfy://ntfy.sh/${encodeURIComponent(N.topic)}?display=Coach+Running`;
+  return `<div class="ntfy">
+    <p class="small"><b>🔔 Notifications ntfy activées</b> : le matin à l'heure ci-dessus, et le soir si ta journée n'est pas cochée (le rappel du soir est annulé dès que c'est fait).</p>
+    <label>Rappel du soir <input type="time" id="ntfyEvening" value="${h(N.evening || '19:00')}"></label>
+    <div class="row"><a class="btn" href="${h(link)}">📲 S'abonner dans ntfy</a><button class="ghost small" data-ntfy="test">Envoyer un test</button><button class="ghost small" data-ntfy="copy">Copier le sujet</button></div>
+    <p class="small muted" id="ntfyState">${h(ntfyStateTxt())}</p>
+    <p class="small muted">Dans ntfy, ouvre le sujet « Coach Running » et active la <b>livraison instantanée</b> : sinon Android peut retarder les rappels. Les textes ne disent rien de ta santé. Ton sujet (${h(N.topic)}) sert de mot de passe : ne le partage pas. Les rappels sont programmés 3 jours à l'avance au plus : ouvre l'appli au moins tous les 3 jours, sinon ntfy t'enverra un dernier rappel pour te le dire.</p>
+    <button class="ghost small" data-ntfy="off">Désactiver</button></div>`;
+}
+
+async function ntfyAction(a) {
+  const N = profile.ntfy;
+  if (a === 'on') {
+    profile.ntfy = { evening: '19:00', ...(N || {}), on: true, topic: N?.topic || newTopic() };
+    profile.notifications = false; // une seule source de rappels, pas de doublons
+    save('profile', profile);
+    writeReminderData(); setupBackgroundReminder();
+    toast('Activé. Touche maintenant « S\'abonner dans ntfy ».');
+    render(); scheduleNtfy(0);
+  } else if (a === 'off' && N) {
+    N.on = false; save('profile', profile);
+    await runNtfy(); // annule les rappels déjà programmés
+    toast('Notifications ntfy désactivées, rappels programmés annulés.');
+    render();
+  } else if (a === 'test' && N?.topic) {
+    try { await sendTest(N.topic, appUrl()); toast('Test envoyé : il doit arriver dans ntfy d\'ici quelques secondes.'); }
+    catch (e) { toast('Envoi impossible : ' + e.message + '. Vérifie ta connexion.', true); }
+  } else if (a === 'copy' && N?.topic) {
+    try { await navigator.clipboard.writeText(N.topic); toast('Sujet copié : dans ntfy, « + » puis colle-le.'); } catch { toast(N.topic); }
+  }
+}
+
 let lastReminderData = '';
 function writeReminderData() {
   if (!('caches' in window) || !plan) return;
   const today = ymd(new Date());
   const days = {};
   for (const d of allDays().filter((x) => x.ymd >= today).slice(0, 14)) { const t = reminderText(d); if (t) days[d.ymd] = t; }
-  const data = { enabled: !!profile.notifications, time: profile.reminderTime || '07:30', days };
+  const data = { enabled: !!profile.notifications && !profile.ntfy?.on, time: profile.reminderTime || '07:30', days };
   const str = JSON.stringify(data);
   if (str === lastReminderData) return;
   lastReminderData = str;
@@ -1537,7 +1731,7 @@ async function setupBackgroundReminder() {
 
 async function checkReminder() {
   writeReminderData();
-  if (!profile.notifications || Notification.permission !== 'granted') return;
+  if (profile.ntfy?.on || !profile.notifications || Notification.permission !== 'granted') return;
   const now = new Date();
   const today = ymd(now);
   const [hh, mm] = profile.reminderTime.split(':').map(Number);

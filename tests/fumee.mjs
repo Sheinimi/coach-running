@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { analyze, buildPlan, GOALS } from '../js/plan.js';
 import { demoActivities } from '../js/demo.js';
 import './moteur.mjs'; // reprise sciatique, haut du corps, doses
+import './discipline.mjs'; // pas de zéro, dette, rappels ntfy (fetch simulé)
 
 const racine = fileURLToPath(new URL('..', import.meta.url));
 const erreurs = [];

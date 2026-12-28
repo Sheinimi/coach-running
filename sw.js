@@ -1,7 +1,7 @@
 // Service worker : fonctionnement hors ligne et notifications.
-const CACHE = 'coach-v28';
+const CACHE = 'coach-v29';
 const DATA_CACHE = 'coach-data'; // données du rappel, écrites par l'appli
-const ASSETS = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plan.js', 'js/vdot.js', 'js/intervals.js', 'js/demo.js', 'js/wizard.js', 'js/feedback.js', 'js/details.js', 'js/guide.js', 'js/exercises.js', 'js/upper.js', 'js/ics.js', 'icon.svg', 'manifest.webmanifest'];
+const ASSETS = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plan.js', 'js/vdot.js', 'js/intervals.js', 'js/demo.js', 'js/wizard.js', 'js/feedback.js', 'js/details.js', 'js/guide.js', 'js/exercises.js', 'js/upper.js', 'js/discipline.js', 'js/push.js', 'js/ics.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
