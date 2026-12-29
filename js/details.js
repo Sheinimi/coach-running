@@ -119,12 +119,3 @@ export function sessionDetail(s, P, hrMax, profile) {
 
   return { steps, terrain, watch, total: Math.round(total / 5) * 5 };
 }
-
-export function detailText(d) {
-  if (!d) return '';
-  return [
-    ...d.steps.map((x) => `• ${x.name}${x.what ? ` : ${x.what}` : ''}${x.pace ? `, ${x.pace}` : ''}${x.hr && x.hr !== '–' ? `, FC ${x.hr}` : ''}${x.note ? `. ${x.note}` : ''}`),
-    d.terrain.length ? `Terrain : ${d.terrain.join(' ')}` : '',
-    `Durée totale ≈ ${d.total} min`,
-  ].filter(Boolean).join('\n');
-}

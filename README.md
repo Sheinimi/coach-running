@@ -23,7 +23,7 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
 - **Renfo et mobilité** : hanches/essuie-glace, routine dos/sciatique quotidienne, étirements, exercices cochables.
 - **Fiche détaillée de chaque séance** : échauffement, éducatifs, corps de séance, récupération, retour au calme,
   avec allure, zone cardiaque (bpm si ta FC max est connue), effort ressenti, terrain (pente et D+ pour les côtes)
-  et conseils pour programmer la séance sur la montre. Aussi incluse dans l'export agenda.
+  et conseils pour programmer la séance sur la montre.
 - **Retour après séance** : après la synchro, une note sur 10 compare ta séance au plan (distance, allure,
   fréquence cardiaque, nombre et régularité des fractions), avec 1 à 3 conseils. Tu indiques ton ressenti
   (facile → trop dur) ; deux séances « trop dur » en 10 jours font baisser l'intensité.
@@ -59,8 +59,10 @@ avec renfo spécifique (syndrome de l'essuie-glace, sciatique), étirements et r
 - **Synchro automatique** à l'ouverture de l'appli (si la dernière date de plus de 10 min), avec l'heure de la
   dernière synchro dans l'en-tête.
 - **Progression** (onglet Stats) : km de la semaine, séances et routines faites, courbe de ta forme.
-- **Rappels** : l'export `.ics` vers ton agenda met 2 alertes par jour prévu, le matin et le soir (19 h par défaut).
-  Ré-exporte après un changement de plan ou d'heure.
+- **Rappel** : le fichier `.ics` ajoute à ton agenda deux événements courts « Coach Running », répétés chaque jour,
+  le matin et le soir (19 h par défaut). Google Agenda ignore les alertes du fichier : importe-le dans un agenda à part
+  dont la notification par défaut est « à l'heure de l'événement ». Le détail reste dans l'appli ; ré-exporte seulement si
+  tu changes les heures.
 - **Pas de zéro** : sauter une séance sans raison propose d'abord une version courte (15 min faciles, ou 1 série de
   chaque exercice, ≈ 8 min). Pour sauter quand même, il faut écrire « je sèche ». Un haut du corps séché revient une
   seule fois, le premier jour libre sans haut du corps la veille ni le lendemain. Aujourd'hui affiche les séances

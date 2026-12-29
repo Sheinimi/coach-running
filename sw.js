@@ -1,5 +1,5 @@
 // Service worker : fonctionnement hors ligne.
-const CACHE = 'coach-v31';
+const CACHE = 'coach-v32';
 const ASSETS = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plan.js', 'js/vdot.js', 'js/intervals.js', 'js/wizard.js', 'js/feedback.js', 'js/details.js', 'js/guide.js', 'js/exercises.js', 'js/upper.js', 'js/discipline.js', 'js/ics.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

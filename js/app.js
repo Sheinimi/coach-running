@@ -8,7 +8,7 @@ import { sessionFeedback, FEELINGS } from './feedback.js';
 import { sessionDetail } from './details.js';
 import { EXERCISES, ROUTINES, routineEx, SCIATIQUE_AVOID, variant, LEVELS } from './exercises.js';
 import { fmtPace, fmtTime, predictTime } from './vdot.js';
-import { planToIcs, downloadIcs } from './ics.js';
+import { reminderIcs, downloadIcs } from './ics.js';
 
 // ---------- État ----------
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -1031,8 +1031,8 @@ function renderSettings() {
       <h3>Rappels (agenda)</h3>
       <label>Alerte du matin <input type="time" id="reminderTime" value="${h(profile.reminderTime)}"></label>
       <label>Alerte du soir <input type="time" id="eveningTime" value="${h(profile.eveningTime || '19:00')}"></label>
-      <button id="ics">📅 Exporter le plan vers mon agenda (.ics)</button>
-      <p class="small muted">Ouvre le fichier .ics avec Google Agenda : chaque jour prévu aura une alerte le matin et une le soir, à l'heure, appli fermée. Ré-exporte après un changement de plan (les anciens événements sont remplacés).</p>
+      <button id="ics">📅 Ajouter les rappels à mon agenda (.ics)</button>
+      <p class="small muted">Deux rappels courts chaque jour, sans détail : le matin et le soir. Dans Google Agenda, importe-les dans un agenda à part (par exemple « Coach Running ») et règle sa notification par défaut sur « à l\'heure de l\'événement » : Google ignore les alertes du fichier. Rien à ré-exporter quand le plan change, seulement si tu changes les heures.</p>
     </section>`;
 }
 
@@ -1511,7 +1511,7 @@ document.addEventListener('click', async (e) => {
     }
     case 'sync': case 'syncBtn': await doSync(true); break;
     case 'disconnect': if (confirm('Déconnecter et effacer la clé de cet appareil ?')) { src.disconnect(); render(); } break;
-    case 'ics': downloadIcs(planToIcs(plan, profile.reminderTime, hrMax(), profile, profile.eveningTime)); break;
+    case 'ics': downloadIcs(reminderIcs(profile.reminderTime, profile.eveningTime, location.origin + location.pathname)); break;
     case 'exportData': await exportData(); break;
   }
 });

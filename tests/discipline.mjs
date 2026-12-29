@@ -1,9 +1,7 @@
 // « Pas de zéro » et alertes de l'agenda : logique pure. Données fictives.
 import assert from 'node:assert/strict';
 import { shortDose, painExcuse, missedOn, ledger, newDebts } from '../js/discipline.js';
-import { analyze, buildPlan } from '../js/plan.js';
-import { demoActivities } from './demo.mjs';
-import { planToIcs } from '../js/ics.js';
+import { reminderIcs } from '../js/ics.js';
 
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
@@ -61,14 +59,13 @@ eq(newDebts(s10, { '2027-01-08': { rid: 'haut_b', to: '2027-01-12' } }, free, ct
 eq(newDebts(s10, {}, free, ctx(), '2027-01-11', '2027-01-11'), {}, 'avant le départ : rien');
 eq(newDebts(s10, {}, [day('2027-01-11', [], { paused: true }), day('2027-01-12', [], { off: true })], ctx(), '2027-01-11', '2027-01-01'), {}, 'pause / off : pas de place');
 
-// Agenda : une alerte le matin et une le soir par jour prévu (le soir seulement s'il est après le matin)
-const pr = { goal: '10k', days: [1, 3, 6], longDay: 6, onboarded: true, otherSports: [], weekModes: {}, currentWeeklyKm: 20 };
-const ip = buildPlan(pr, analyze(demoActivities().items), {});
+// Agenda : 2 événements quotidiens (le soir seulement s'il est après le matin), sans détail de séance
 const cnt = (t, re) => (t.match(re) || []).length;
-const ics1 = planToIcs(ip, '07:30', null, pr, '19:00');
-ok(cnt(ics1, /BEGIN:VALARM/g) === 2 * cnt(ics1, /BEGIN:VEVENT/g) && ics1.includes('TRIGGER;RELATED=START:PT690M'), 'agenda : 2 alertes');
-const ics2 = planToIcs(ip, '20:00', null, pr, '19:00');
-ok(cnt(ics2, /BEGIN:VALARM/g) === cnt(ics2, /BEGIN:VEVENT/g), 'agenda : soir avant matin ignoré');
-ok(planToIcs(ip, '07:30', null, pr).includes('PT690M'), 'agenda : soir par défaut 19 h');
+const ics1 = reminderIcs('07:30', '19:00', 'https://exemple.local/app/', new Date('2027-01-11T10:00'));
+ok(cnt(ics1, /BEGIN:VEVENT/g) === 2 && cnt(ics1, /RRULE:FREQ=DAILY/g) === 2, 'agenda : 2 événements quotidiens');
+ok(ics1.includes('DTSTART:20270111T073000') && ics1.includes('DTSTART:20270111T190000'), 'agenda : heures');
+ok(!/km|sciat|renfo|footing/i.test(ics1), 'agenda : aucun détail de séance');
+ok(cnt(reminderIcs('20:00', '19:00'), /BEGIN:VEVENT/g) === 1, 'agenda : soir avant matin ignoré');
+ok(reminderIcs().includes('T190000'), 'agenda : 7 h 30 et 19 h par défaut');
 
 console.log(`Discipline et agenda OK (${n} vérifications)`);
